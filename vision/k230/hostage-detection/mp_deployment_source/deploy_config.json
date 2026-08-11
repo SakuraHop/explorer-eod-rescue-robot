@@ -1,0 +1,57 @@
+{
+    "chip_type": "k230",
+    "inference_width": 320,
+    "inference_height": 320,
+    "confidence_threshold": 0.4,
+    "nms_threshold": 0.5,
+    "nncase_version": "2.9.0",
+    "model_type": "AnchorBaseDet",
+    "img_size": [
+        320,
+        320
+    ],
+    "anchors": [
+        [
+            85,
+            126,
+            91,
+            121,
+            90,
+            124
+        ],
+        [
+            90,
+            128,
+            94,
+            124,
+            98,
+            122
+        ],
+        [
+            96,
+            127,
+            94,
+            130,
+            103,
+            128
+        ]
+    ],
+    "mean": [
+        0.485,
+        0.456,
+        0.406
+    ],
+    "std": [
+        0.229,
+        0.224,
+        0.225
+    ],
+    "categories": [
+        "waist drum",
+        "cone",
+        "cylinder"
+    ],
+    "nms_option": false,
+    "kmodel_path": "best_AnchorBaseDet_can2_5_s_20250930174631.kmodel",
+    "num_classes": 3
+}

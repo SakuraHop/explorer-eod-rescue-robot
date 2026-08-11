@@ -19,3 +19,7 @@
 *.SLDPRT binary
 *.SLDASM binary
 *.scvd binary
+
+*.py text eol=lf
+*.json text eol=lf
+*.kmodel binary
