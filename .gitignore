@@ -1,0 +1,30 @@
+# Keil MDK generated output
+**/Listings/
+**/Objects/
+*.axf
+*.elf
+*.hex
+*.bin
+*.map
+*.lst
+**/Listings/**/*.htm
+*.lnp
+*.crf
+*.d
+*.dep
+*.iex
+
+# Keil user/session files
+*.uvguix.*
+*.uvoptx
+*.bak
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+*.temp

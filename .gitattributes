@@ -1,0 +1,21 @@
+* text=auto
+
+*.md text eol=lf
+*.c text
+*.h text
+*.s text
+*.asm text
+*.xml text
+*.uvprojx text
+*.bat text eol=crlf
+
+*.doc binary
+*.pdf binary
+*.mp4 binary
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.epro binary
+*.SLDPRT binary
+*.SLDASM binary
+*.scvd binary
