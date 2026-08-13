@@ -1,112 +1,411 @@
+<div align="center">
+
 # 探索者：排爆反恐救援机器人
 
-本仓库完整整理并开源团队参加 2025 年广东省工科大学生实验综合技能竞赛的「反恐排爆救援机器人」作品。
+### Explorer EOD, Counter-Terrorism and Rescue Robot
 
-> **项目荣誉：广东省一等奖**
->
-> **项目归属：本项目为团队原创参赛作品，仓库包含主控程序、视觉程序、PCB、机械模型、设计报告、实物照片和演示视频。**
+面向复杂赛场任务的全自主移动机器人，集成四轮驱动底盘、五自由度机械臂、嵌入式运动控制、多视觉协同识别与自研 PCB。
+
+**2025 年广东省工科大学生实验综合技能竞赛 · 省一等奖**
+
+[项目概览](#项目概览) · [系统架构](#系统架构) · [技术方案](#技术方案) · [快速开始](#快速开始) · [工程资料](#工程资料) · [实物展示](#实物展示)
+
+<img src="media/photos/side-view.jpg" alt="探索者排爆反恐救援机器人侧视图" width="760">
+
+</div>
+
+---
 
 ## 项目概览
 
-机器人采用四轮驱动底盘与五自由度机械臂，以 `STM32F407VET6` 为主控，配合 OpenMV、K230 / MaixCAM 等视觉模块完成二维码、颜色与目标识别，并执行越障、排爆、反恐和救援任务。
+“探索者”是团队自主设计、制作并完成整车联调的排爆反恐救援机器人。机器人以 `STM32F407VET6` 为实时控制核心，配合 OpenMV 与 K230 视觉模块，在无无线通信、全自主运行的条件下完成二维码任务解析、稳定行驶、越障、目标识别、机械臂抓取、激光打靶和目标救援。
 
-根据现有源码和报告，系统包含：
+项目不是单一功能模块的拼接，而是一套完整的“**感知 - 决策 - 控制 - 执行**”机器人系统：
 
-- STM32F407 主控与 Keil MDK 工程；
-- 四轮电机驱动、编码器反馈、蜂鸣器、按键和 OLED；
-- 机械臂步进电机 / 舵机控制与柔性夹爪；
-- HWT101 姿态传感器串口接口；
-- OpenMV、K230 / MaixCAM 视觉通信接口；
-- K230 人质/目标识别部署代码、配置和 `.kmodel`；
-- OpenMV 二维码和红/绿/蓝色块识别脚本；
-- 红色激光瞄准机构；
-- 三块 EasyEDA PCB 工程；
-- SolidWorks 机械结构零件与装配体；
-- 设计报告、赛题文档、实物照片和演示视频。
+- **感知层**：二维码识别、LAB 颜色分割、三类目标检测、编码器里程解算、陀螺仪航向反馈；
+- **决策层**：根据二维码生成比赛任务，按任务阶段调度排爆、反恐和救援动作；
+- **控制层**：航向角/角速度串级 PID、位置控制、编码器累计路程、越障状态判断；
+- **执行层**：四轮驱动底盘、五自由度机械臂、柔性夹爪、可转动视觉云台和红色激光装置；
+- **工程实现**：自研主控板、机械臂供电板、OpenMV 串口转接板，以及完整机械结构模型。
 
-![机器人俯视图](media/photos/top-view.jpg)
+仓库完整收录主控源码、Keil 工程、OpenMV 脚本、K230 部署代码与模型、EasyEDA PCB 工程、SolidWorks 模型、设计报告、实物照片和演示视频。
+
+## 竞赛任务
+
+赛题要求机器人在 `3500 mm × 3500 mm` 场地内完全自主运行，通过二维码获取随机任务，并依次完成越障、排爆、反恐和救援。机器人最大外形尺寸不得超过 `250 mm × 250 mm × 300 mm`。
+
+二维码由三位数字组成：
+
+| 位数 | 任务含义 | 编码规则 |
+| --- | --- | --- |
+| 第 1 位 | 排爆物颜色 | `1` 红色、`2` 绿色、`3` 蓝色 |
+| 第 2 位 | 反恐靶颜色 | `1` 红色、`2` 绿色、`3` 蓝色 |
+| 第 3 位 | 救援目标形状 | `1` 圆柱、`2` 圆锥/圆台、`3` 腰鼓 |
+
+例如二维码 `211` 表示：抓取绿色模拟爆炸物、击中红色反恐靶、救援圆柱形目标。
+
+完整赛题见 [`docs/competition/problem-statement.pdf`](docs/competition/problem-statement.pdf)。
+
+## 项目功能
+
+| 功能模块 | 实现方式 | 对应资料 |
+| --- | --- | --- |
+| 二维码任务解析 | OpenMV 调用二维码解码接口，将三位任务码封装后发送给 STM32 | [`vision/openmv`](vision/openmv) |
+| 红/绿/蓝目标识别 | OpenMV 使用 LAB 阈值分割，选择最大连通色块并输出中心 X 坐标 | [`zhenghe.py`](vision/openmv/zhenghe.py) |
+| 人质类别识别 | K230 运行三分类量化检测模型，识别圆柱、圆锥和腰鼓并输出目标中心 | [`vision/k230/hostage-detection`](vision/k230/hostage-detection) |
+| 直线与转向控制 | HWT101 航向角/角速度反馈，外环角度 PID 与内环角速度 PID 调整底盘输出 | [`hwt101.c`](firmware/stm32f407/bsp/hwt101/hwt101.c) |
+| 路程与位置控制 | GMR 编码器测速、轮径与减速比换算、累计里程和位置 PID | [`encoder.c`](firmware/stm32f407/bsp/encoder/encoder.c) |
+| 减速带越障 | 速度状态触发越障控制，结合航向归位、后退复检和里程重置降低累计误差 | [`main.c`](firmware/stm32f407/app/main.c) |
+| 排爆抓取 | 视觉定位目标，步进电机控制机械臂基座，舵机调整姿态，柔性夹爪完成抓取 | [`Robotarm.c`](firmware/stm32f407/bsp/Robotarm/Robotarm.c) |
+| 反恐打靶 | 识别指定颜色靶标，舵机调整瞄准方向，三极管开关控制 650 nm 红色激光 | [`laser.c`](firmware/stm32f407/bsp/laser/laser.c) |
+| 救援搬运 | K230 输出指定类别的位置，机械臂抓取并将目标带回安全区 | [`K230 部署说明`](vision/k230/hostage-detection/README.md) |
+| 人机交互与自检 | OLED 显示状态与数据，按键选择整车/单项测试，蜂鸣器进行状态提示 | [`bsp`](firmware/stm32f407/bsp) |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    subgraph perception[感知层]
+        qr[OpenMV 前端视觉<br/>二维码 / 颜色 / 靶标]
+        k230[K230 视觉协处理器<br/>圆柱 / 圆锥 / 腰鼓]
+        imu[HWT101<br/>航向角 / 角速度]
+        enc[双路 GMR 编码器<br/>速度 / 路程]
+        adc[电压检测]
+    end
+
+    subgraph controller[决策与控制层]
+        stm[STM32F407VET6]
+        task[任务阶段状态机]
+        motion[运动控制<br/>角度环 / 角速度环 / 位置环]
+        arm[机械臂动作控制<br/>步进位置 + 舵机增量调节]
+    end
+
+    subgraph actuator[执行层]
+        drive[TB6612FNG × 2<br/>四轮直流电机]
+        manipulator[五自由度机械臂<br/>步进电机 + 4 路舵机]
+        laser[650 nm 激光瞄准]
+        ui[OLED / 按键 / 蜂鸣器]
+    end
+
+    qr -->|UART 115200| stm
+    k230 -->|UART 115200| stm
+    imu -->|UART| stm
+    enc -->|TIM Encoder| stm
+    adc -->|ADC| stm
+
+    stm --> task
+    task --> motion
+    task --> arm
+    motion --> drive
+    arm --> manipulator
+    task --> laser
+    stm --> ui
+```
+
+系统以 STM32 为任务中枢。视觉端只输出任务码、类别和目标坐标，实时运动控制、阶段切换和执行机构管理均在主控端完成，使视觉识别与底盘控制保持清晰边界。
+
+## 技术方案
+
+### 1. STM32 主控与任务调度
+
+主控程序位于 [`firmware/stm32f407/app/main.c`](firmware/stm32f407/app/main.c)。系统启动后依次初始化：
+
+- ADC 电压采样；
+- 四路电机 PWM 与方向控制；
+- 机械臂舵机、夹爪舵机和瞄准舵机；
+- 双路编码器；
+- HWT101 航向传感器；
+- OpenMV、K230、步进电机等串口通道；
+- OLED、按键、蜂鸣器和激光输出；
+- 传感器采样、底盘控制和舵机动作定时器。
+
+软件采用任务阶段变量与事件标志组织完整比赛流程，同时保留二维码、减速带、排爆物、反恐靶和救援目标等单项测试入口，便于现场逐模块调试。
+
+关键周期任务：
+
+| 周期任务 | 主要职责 |
+| --- | --- |
+| `TIM7` 1 ms | 读取电压、编码器速度并累计行驶距离 |
+| `TIM6` 1 ms | 执行航向角/角速度串级控制并更新底盘电机输出 |
+| `TIM3` 1 ms | 对机械臂、夹爪和瞄准舵机进行渐进式位置更新 |
+| UART 中断 | 接收 OpenMV、K230 和 HWT101 数据，解析固定帧格式 |
+
+### 2. 底盘运动控制
+
+机器人采用四轮驱动结构，电机由两块 `TB6612FNG` 驱动。主控输出四路 PWM，并分别控制每个电机的方向。
+
+运动控制由三类信息共同构成：
+
+1. **航向角外环**：比较 HWT101 当前航向角与目标角度，计算目标角速度；
+2. **角速度内环**：比较实际角速度与目标角速度，生成姿态修正量；
+3. **编码器位置控制**：通过轮子直径、编码器精度与减速比换算速度和累计路程，对直行距离及停止位置进行控制。
+
+在减速带区域，程序结合轮速变化判断接触状态。控制方案通过前轮接触完成航向归位，并在越障后执行后退复检与路程基准重置，减少轮胎打滑和累计里程误差对后续任务的影响。
+
+### 3. 混合视觉系统
+
+视觉部分采用“传统视觉 + 端侧神经网络”的组合方案：简单、确定性强的任务交给 OpenMV，形状分类任务交给 K230。
+
+#### OpenMV：二维码与颜色识别
+
+OpenMV 使用 `QVGA + RGB565` 图像格式，并关闭自动增益与自动白平衡，配合 PWM 补光降低赛场光照变化对阈值的影响。
+
+- 二维码模式：调用 `find_qrcodes()` 获取三位任务码；
+- 颜色模式：在 LAB 色域中分别检测红、绿、蓝色块；
+- 目标选择：当同色目标存在多个连通区域时，选择像素面积最大的色块；
+- 输出数据：将任务数字或三种颜色的中心 X 坐标发送给 STM32。
+
+推荐部署脚本：[`vision/openmv/zhenghe.py`](vision/openmv/zhenghe.py)。
+
+#### K230：三类救援目标识别
+
+K230 部署包使用 `320 × 320` 推理输入，模型类别为：
+
+- `cylinder`：圆柱；
+- `cone`：圆锥/圆台；
+- `waist drum`：腰鼓。
+
+推理程序完成图像预处理、KPU 推理、目标框后处理和中心点计算，再以固定顺序向 STM32 发送三类目标的中心 X 坐标。模型、配置和完整部署脚本均已包含在仓库中。
+
+### 4. 五自由度机械臂与柔性夹爪
+
+机械臂由一个 42 步进电机和四个 180° 舵机构成：
+
+- 步进电机驱动基座水平旋转；
+- 舵机控制大臂、中臂、小臂与夹爪；
+- 末端安装视觉模块和可调补光灯；
+- 柔性鱼鳍式夹爪表面增加橡胶/硅胶防滑层，提高对不同形状目标的适应能力。
+
+STM32 通过串口向步进驱动器发送位置、速度和加速度命令；舵机由硬件定时器产生 PWM。机械臂动作采用渐进式脉宽更新，并依据视觉目标位置对抓取姿态进行补偿，避免舵机瞬间跳变造成机械冲击。
+
+### 5. 自研电控与 PCB
+
+项目包含三块 EasyEDA 工程：
+
+| PCB | 主要功能 | 工程文件 |
+| --- | --- | --- |
+| 机器人主控板 | STM32 核心板、电机驱动、传感器、视觉串口、OLED、按键、蜂鸣器、激光及步进电机接口 | [`机器人主控板.epro`](hardware/pcb/easyeda/机器人主控板%20.epro) |
+| 机械臂电源供电板 | 机械臂独立降压、电源分配与电压检测 | [`机械臂电源供电板.epro`](hardware/pcb/easyeda/机械臂电源供电板.epro) |
+| OpenMV 串口通信转接板 | OpenMV 供电与串口通信转接 | [`openmv串口通信转接板.epro`](hardware/pcb/easyeda/openmv串口通信转接板.epro) |
+
+整车使用 `12.6 V` 锂电池供电，`MP1584EN` 降压模块提供 `5 V` 电源；主控板集成电压检测、双 TB6612FNG 电机驱动、HWT101、OpenMV/K230 通信和执行机构接口，降低现场飞线数量并方便模块化维护。
+
+### 6. 分层机械结构
+
+机器人采用底盘层与功能层组合的分层结构：
+
+- 底盘层安装四个电机和 85 mm 越野轮胎；
+- 二层板集中布置电池、主控 PCB、机械臂、视觉模块和激光瞄准装置；
+- 机械臂位于车体后部，视觉与瞄准机构位于前部，兼顾重心和作业空间；
+- 螺丝、铜柱和结构件形成主要承力框架，方便比赛阶段拆装维护。
+
+设计报告中的整车尺寸为 `245.6 mm × 171.6 mm × 296.4 mm`，满足赛题 `250 mm × 250 mm × 300 mm` 的外形限制。
+
+机械结构源文件位于 [`hardware/mechanical`](hardware/mechanical)，包含车体底板、二层板、机械臂各段和柔性夹爪装配体。
+
+## 通信协议
+
+视觉模块与 STM32 均使用带帧头和帧尾的二进制协议，避免直接传输字符串带来的解析歧义。
+
+### OpenMV → STM32
+
+- 波特率：`115200`
+- OpenMV：`UART3`
+- STM32：`USART2`
+- 帧长度：6 字节
+
+```text
+A3 B3 DATA_1 DATA_2 DATA_3 C3
+```
+
+| 工作模式 | `DATA_1` | `DATA_2` | `DATA_3` |
+| --- | --- | --- | --- |
+| 二维码模式 | 排爆颜色码 | 反恐靶颜色码 | 救援目标形状码 |
+| 颜色模式 | 红色目标 X | 绿色目标 X | 蓝色目标 X |
+
+### K230 → STM32
+
+- 波特率：`115200`
+- K230：`UART2`，Pin 11 为 TX，Pin 12 为 RX
+- STM32：`USART6`
+- 帧长度：9 字节
+- 多字节数据：小端序 `uint16`
+
+```text
+A3 B3 CYLINDER_X_L CYLINDER_X_H
+      CONE_X_L     CONE_X_H
+      WAIST_X_L    WAIST_X_H C3
+```
+
+STM32 接收端先校验 `0xA3 0xB3` 帧头和 `0xC3` 帧尾，再组合三个 16 位目标坐标。协议实现分别见：
+
+- [`vision/openmv/README.md`](vision/openmv/README.md)
+- [`vision/k230/hostage-detection/README.md`](vision/k230/hostage-detection/README.md)
+- [`firmware/stm32f407/app/main.c`](firmware/stm32f407/app/main.c)
+
+## 完整任务流程
+
+```mermaid
+flowchart TD
+    boot[系统初始化与传感器校准] --> qr[识别二维码并解析任务]
+    qr --> move1[航向闭环直行]
+    move1 --> obstacle[检测减速带并进入越障模式]
+    obstacle --> relocalize[航向归位 / 后退复检 / 路程重置]
+    relocalize --> eod[排爆区识别指定颜色目标]
+    eod --> grasp1[机械臂定位、抓取并放入排爆桶]
+    grasp1 --> target[反恐区识别指定颜色靶标]
+    target --> laser[调整瞄准舵机并触发激光]
+    laser --> rescue[救援区识别指定形状目标]
+    rescue --> grasp2[抓取目标并搬运至安全区]
+    grasp2 --> finish[完成任务]
+```
+
+## 硬件配置
+
+| 类别 | 选型 / 设计 |
+| --- | --- |
+| 主控 | STM32F407VET6 |
+| 底盘 | 四轮驱动、85 mm 越野轮胎 |
+| 电机 | MG513 直流减速电机，带 GMR 编码器 |
+| 电机驱动 | TB6612FNG × 2 |
+| 航向传感器 | HWT101 单 Z 轴陀螺仪 |
+| 视觉模块 | OpenMV × 2、K230 视觉协处理器 |
+| 机械臂 | 42 步进电机 + 4 路 180° 舵机，五自由度 |
+| 夹爪 | 柔性鱼鳍式夹爪，防滑接触面 |
+| 激光装置 | 650 nm、10 mW 红色激光，三极管开关控制 |
+| 供电 | 12.6 V 锂电池，MP1584EN 降压至 5 V |
+| 人机交互 | OLED、按键、蜂鸣器 |
+| 电压检测 | LM358P 检测电路 + STM32 ADC |
+| 整车尺寸 | 245.6 mm × 171.6 mm × 296.4 mm |
 
 ## 仓库结构
 
 ```text
 .
 ├─ firmware/
-│  └─ stm32f407/              # STM32F407VET6 主控源码和 Keil 工程
+│  └─ stm32f407/
+│     ├─ app/                   # 整车任务流程与中断控制
+│     ├─ board/                 # 板级初始化与基础延时
+│     ├─ bsp/                   # 电机、编码器、机械臂、姿态、串口等驱动
+│     ├─ module/                # STM32 中断与外设配置
+│     ├─ libraries/             # STM32F4 标准外设库与 CMSIS
+│     └─ project/MDK(V5)/       # Keil MDK 5 工程
+├─ vision/
+│  ├─ openmv/                   # 二维码与红/绿/蓝颜色识别
+│  └─ k230/hostage-detection/   # K230 三类目标检测与模型
 ├─ hardware/
 │  ├─ pcb/
-│  │  ├─ easyeda/             # EasyEDA 工程文件
-│  │  └─ images/              # PCB 丝印/展示图片
-│  └─ mechanical/             # SolidWorks 零件和装配体
-├─ vision/
-│  ├─ k230/hostage-detection/ # K230 人质/目标识别部署代码和模型
-│  ├─ openmv/                 # OpenMV 二维码/颜色识别脚本
-│  └─ README.md               # 视觉端来源、协议和缺失边界
+│  │  ├─ easyeda/               # 三块 EasyEDA PCB 工程
+│  │  └─ images/                # PCB 展示图片
+│  └─ mechanical/               # SolidWorks 零件与装配体
 ├─ docs/
-│  ├─ reports/                # 结构设计报告、控制系统报告
-│  └─ competition/            # 比赛命题文档
+│  ├─ competition/              # 赛题原文
+│  ├─ reports/                  # 控制系统与结构设计报告
+│  └─ BUILD.md                  # STM32 工程构建说明
 ├─ media/
-│  ├─ photos/                 # 实物照片
-│  └─ demo.mp4                # 演示视频
-├─ README.md
-└─ .gitignore
+│  ├─ photos/                   # 整车、底盘与机械臂照片
+│  └─ demo.mp4                  # 比赛功能演示视频
+└─ README.md
 ```
 
 ## 快速开始
 
-### 1. 查看硬件资料
+### 1. 获取工程
 
-- EasyEDA 工程：[`hardware/pcb/easyeda`](hardware/pcb/easyeda)
+```bash
+git clone https://github.com/SakuraHop/explorer-eod-rescue-robot.git
+cd explorer-eod-rescue-robot
+```
+
+### 2. 构建 STM32 主控程序
+
+1. 安装 Keil MDK 5 与 STM32F4 Device Pack；
+2. 打开 [`firmware/stm32f407/project/MDK(V5)/Project.uvprojx`](firmware/stm32f407/project/MDK%28V5%29/Project.uvprojx)；
+3. 确认目标器件为 `STM32F407VE`；
+4. 执行 `Rebuild` 并生成固件；
+5. 根据实际下载器配置 Debug 选项并烧录。
+
+更详细的工程说明见 [`docs/BUILD.md`](docs/BUILD.md)。
+
+### 3. 部署 OpenMV
+
+推荐使用集成脚本 [`vision/openmv/zhenghe.py`](vision/openmv/zhenghe.py)：
+
+1. 使用 OpenMV IDE 打开脚本；
+2. 按照实际镜头方向确认 `vflip` 与 `hmirror`；
+3. 在比赛现场重新标定 LAB 阈值与补光亮度；
+4. 将 OpenMV `UART3 TX/RX` 与 STM32 对应串口交叉连接，并共地；
+5. 运行脚本，先进行二维码识别，收到主控命令 `0x01` 后进入颜色检测模式。
+
+单独二维码测试可使用 [`识别二维码01.py`](vision/openmv/识别二维码01.py)。
+
+### 4. 部署 K230 模型
+
+将下列目录完整复制到 K230：
+
+```text
+vision/k230/hostage-detection/mp_deployment_source/
+```
+
+设备端目录应为：
+
+```text
+/sdcard/mp_deployment_source/
+├─ deploy_config.json
+└─ best_AnchorBaseDet_can2_5_s_20250930174631.kmodel
+```
+
+随后使用与设备固件匹配的 CanMV/K230 IDE 运行：
+
+```text
+vision/k230/hostage-detection/工科赛人质完整代码.py
+```
+
+### 5. 查看 PCB 与机械模型
+
+- EasyEDA PCB：[`hardware/pcb/easyeda`](hardware/pcb/easyeda)
+- PCB 图片：[`hardware/pcb/images`](hardware/pcb/images)
 - SolidWorks 模型：[`hardware/mechanical`](hardware/mechanical)
-- 实物照片：[`media/photos`](media/photos)
 
-### 2. 打开 STM32 工程
+## 工程资料
 
-使用 Keil MDK 5 打开：
+| 资料 | 在线查看 | 原始文件 |
+| --- | --- | --- |
+| 赛项命题 | [`PDF`](docs/competition/problem-statement.pdf) | [`DOC`](docs/competition/problem-statement.doc) |
+| 控制系统设计报告 | [`PDF`](docs/reports/control-system-report.pdf) | [`DOC`](docs/reports/control-system-report.doc) |
+| 结构设计报告 | [`PDF`](docs/reports/structural-design-report.pdf) | [`DOC`](docs/reports/structural-design-report.doc) |
+| STM32 构建说明 | [`docs/BUILD.md`](docs/BUILD.md) | - |
+| OpenMV 部署说明 | [`vision/openmv/README.md`](vision/openmv/README.md) | - |
+| K230 部署说明 | [`vision/k230/hostage-detection/README.md`](vision/k230/hostage-detection/README.md) | - |
+| 演示视频 | [`media/demo.mp4`](media/demo.mp4) | MP4 |
 
-[`firmware/stm32f407/project/MDK(V5)/Project.uvprojx`](firmware/stm32f407/project/MDK%28V5%29/Project.uvprojx)
+## 实物展示
 
-目标器件为 `STM32F407VE`。工程目录保留了可复现的 `Project.uvprojx`；Keil 用户状态文件和编译产物已排除，避免提交本机调试状态和生成文件。
+<table>
+  <tr>
+    <td align="center"><img src="media/photos/top-view.jpg" alt="整车俯视图" width="420"><br><b>整车俯视图</b></td>
+    <td align="center"><img src="media/photos/side-view.jpg" alt="整车侧视图" width="420"><br><b>整车侧视图</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="media/photos/chassis.jpg" alt="底盘与电控系统" width="420"><br><b>底盘与电控系统</b></td>
+    <td align="center"><img src="media/photos/robot-arm.jpg" alt="机械臂与柔性夹爪" width="420"><br><b>机械臂与柔性夹爪</b></td>
+  </tr>
+</table>
 
-详细构建说明见 [`docs/BUILD.md`](docs/BUILD.md)。
+### 演示视频
 
-### 3. 部署视觉模块
+点击查看完整演示：[`media/demo.mp4`](media/demo.mp4)
 
-- K230：进入 [`vision/k230/hostage-detection`](vision/k230/hostage-detection)，将其中的 `mp_deployment_source` 整个目录复制到 K230 的 `/sdcard/` 下，再运行 `工科赛人质完整代码.py`。
-- OpenMV：进入 [`vision/openmv`](vision/openmv)，二维码单功能脚本为 `识别二维码01.py`；二维码与红/绿/蓝色块合并脚本为 `zhenghe.py`。
+## 项目成果
 
-具体串口、帧格式和类别映射见两个视觉模块目录内的 README。
+- **竞赛名称**：2025 年广东省工科大学生实验综合技能竞赛；
+- **赛项名称**：反恐排爆救援机器人；
+- **项目名称**：探索者；
+- **竞赛成绩**：**广东省一等奖**；
+- **完成内容**：机械结构、电控系统、嵌入式固件、视觉识别、PCB、模型部署与整车联调。
 
-### 4. 了解比赛任务
+这个项目记录了团队从赛题分析、方案设计、器件选型、结构加工、PCB 设计、算法实现到现场联调的完整工程过程。仓库中的每一部分资料都对应机器人上的真实模块，可用于学习多传感器移动机器人、嵌入式闭环控制、端侧视觉部署和机电系统集成。
 
-- 赛题原文：[`problem-statement.pdf`](docs/competition/problem-statement.pdf)（同时保留 [`problem-statement.doc`](docs/competition/problem-statement.doc)）
-- 结构设计报告：[`structural-design-report.pdf`](docs/reports/structural-design-report.pdf)（同时保留 [`structural-design-report.doc`](docs/reports/structural-design-report.doc)）
-- 控制系统报告：[`control-system-report.pdf`](docs/reports/control-system-report.pdf)（同时保留 [`control-system-report.doc`](docs/reports/control-system-report.doc)）
+## 致谢
 
-### 5. 查看演示资料
-
-- [机器人俯视图](media/photos/top-view.jpg)
-- [机器人侧视图](media/photos/side-view.jpg)
-- [小车部分](media/photos/chassis.jpg)
-- [机械臂部分](media/photos/robot-arm.jpg)
-- [演示视频](media/demo.mp4)
-
-## 任务流程（按现有资料整理）
-
-1. 读取赛场二维码，获得排爆物颜色、反恐靶颜色和救援目标形状；
-2. 通过视觉与运动控制完成越障；
-3. 识别指定颜色的模拟爆炸物并抓取到排爆桶；
-4. 对指定颜色靶标进行激光瞄准；
-5. 识别指定形状的模拟人质并搬运回返回区。
-
-具体策略、参数和现场标定以源码及设计报告为准。仓库整理过程中没有把未验证的性能指标写成结论。
-
-
-## 工程说明
-
-- 原始工程包中的 `视觉源码` 目录为空；本仓库已将团队独立保存的 K230 / OpenMV 视觉部署代码补充到 `vision/`。
-- STM32 主控工程使用 Keil MDK 5，目标器件为 `STM32F407VE`。
-- K230、OpenMV 与 STM32 之间的接口和数据格式说明已随各模块整理。
-
-## 团队与荣誉
-
-本项目由团队共同完成，涵盖机械结构、电控系统、PCB、嵌入式程序、视觉识别与整车联调，并在 2025 年广东省工科大学生实验综合技能竞赛中获得**省一等奖**。
+感谢团队所有成员在机械、电控、视觉、算法、加工装配和现场调试中的共同投入，也感谢指导教师和赛事组织方提供的专业指导与实践平台。
