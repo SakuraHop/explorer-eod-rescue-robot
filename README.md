@@ -24,11 +24,11 @@
 
 - **感知层**：二维码识别、LAB 颜色分割、三类目标检测、编码器里程解算、陀螺仪航向反馈；
 - **决策层**：根据二维码生成比赛任务，按任务阶段调度排爆、反恐和救援动作；
-- **控制层**：航向角/角速度串级 PID、位置控制、编码器累计路程、越障状态判断；
+- **控制层**：航向角/角速度串级 PID、编码器测速与累计里程、分段运动控制、越障状态判断；
 - **执行层**：四轮驱动底盘、五自由度机械臂、柔性夹爪、可转动视觉云台和红色激光装置；
 - **工程实现**：自研主控板、机械臂供电板、OpenMV 串口转接板，以及完整机械结构模型。
 
-仓库完整收录主控源码、Keil 工程、OpenMV 脚本、K230 部署代码与模型、EasyEDA PCB 工程、SolidWorks 模型、设计报告、实物照片和演示视频。
+仓库完整收录本项目的主控源码、Keil 工程、双 OpenMV 视觉脚本、K230 视觉部署文件、EasyEDA PCB 工程、SolidWorks 模型、设计报告、实物照片和演示视频。
 
 ## 竞赛任务
 
@@ -50,11 +50,11 @@
 
 | 功能模块 | 实现方式 | 对应资料 |
 | --- | --- | --- |
-| 二维码任务解析 | OpenMV 调用二维码解码接口，将三位任务码封装后发送给 STM32 | [`vision/openmv`](vision/openmv) |
-| 红/绿/蓝目标识别 | OpenMV 使用 LAB 阈值分割，选择最大连通色块并输出中心 X 坐标 | [`zhenghe.py`](vision/openmv/zhenghe.py) |
+| 二维码任务解析 | 前端 OpenMV 调用二维码解码接口，将三位任务码封装后发送给 STM32 | [`前端摄像头.py`](vision/openmv/前端摄像头.py) |
+| 红/绿/蓝目标识别 | 双 OpenMV 分工：前端输出三色目标 X 坐标，机械臂端输出三色目标 X/Y 坐标 | [`vision/openmv`](vision/openmv) |
 | 人质类别识别 | K230 运行三分类量化检测模型，识别圆柱、圆锥和腰鼓并输出目标中心 | [`vision/k230/hostage-detection`](vision/k230/hostage-detection) |
 | 直线与转向控制 | HWT101 航向角/角速度反馈，外环角度 PID 与内环角速度 PID 调整底盘输出 | [`hwt101.c`](firmware/stm32f407/bsp/hwt101/hwt101.c) |
-| 路程与位置控制 | GMR 编码器测速、轮径与减速比换算、累计里程和位置 PID | [`encoder.c`](firmware/stm32f407/bsp/encoder/encoder.c) |
+| 里程与分段运动控制 | GMR 编码器测速，结合轮径、编码器精度和减速比换算累计路程，并按任务阶段的距离阈值控制运行 | [`encoder.c`](firmware/stm32f407/bsp/encoder/encoder.c) |
 | 减速带越障 | 速度状态触发越障控制，结合航向归位、后退复检和里程重置降低累计误差 | [`main.c`](firmware/stm32f407/app/main.c) |
 | 排爆抓取 | 视觉定位目标，步进电机控制机械臂基座，舵机调整姿态，柔性夹爪完成抓取 | [`Robotarm.c`](firmware/stm32f407/bsp/Robotarm/Robotarm.c) |
 | 反恐打靶 | 识别指定颜色靶标，舵机调整瞄准方向，三极管开关控制 650 nm 红色激光 | [`laser.c`](firmware/stm32f407/bsp/laser/laser.c) |
@@ -66,7 +66,8 @@
 ```mermaid
 flowchart LR
     subgraph perception[感知层]
-        qr[OpenMV 前端视觉<br/>二维码 / 颜色 / 靶标]
+        front[OpenMV 前端视觉<br/>二维码 / 反恐靶]
+        arm_cam[OpenMV 机械臂视觉<br/>排爆物 X/Y 定位]
         k230[K230 视觉协处理器<br/>圆柱 / 圆锥 / 腰鼓]
         imu[HWT101<br/>航向角 / 角速度]
         enc[双路 GMR 编码器<br/>速度 / 路程]
@@ -76,7 +77,7 @@ flowchart LR
     subgraph controller[决策与控制层]
         stm[STM32F407VET6]
         task[任务阶段状态机]
-        motion[运动控制<br/>角度环 / 角速度环 / 位置环]
+        motion[运动控制<br/>角度环 / 角速度环 / 里程分段]
         arm[机械臂动作控制<br/>步进位置 + 舵机增量调节]
     end
 
@@ -87,8 +88,9 @@ flowchart LR
         ui[OLED / 按键 / 蜂鸣器]
     end
 
-    qr -->|UART 115200| stm
-    k230 -->|UART 115200| stm
+    front -->|UART3 / USART2<br/>6 字节帧| stm
+    arm_cam -->|UART3 / USART1<br/>9 字节帧| stm
+    k230 -->|UART2 / USART6<br/>9 字节帧| stm
     imu -->|UART| stm
     enc -->|TIM Encoder| stm
     adc -->|ADC| stm
@@ -138,7 +140,7 @@ flowchart LR
 
 1. **航向角外环**：比较 HWT101 当前航向角与目标角度，计算目标角速度；
 2. **角速度内环**：比较实际角速度与目标角速度，生成姿态修正量；
-3. **编码器位置控制**：通过轮子直径、编码器精度与减速比换算速度和累计路程，对直行距离及停止位置进行控制。
+3. **编码器里程反馈**：通过轮子直径、编码器精度与减速比换算速度和累计路程，主流程依据里程阈值完成分段行驶、减速和停止。
 
 在减速带区域，程序结合轮速变化判断接触状态。控制方案通过前轮接触完成航向归位，并在越障后执行后退复检与路程基准重置，减少轮胎打滑和累计里程误差对后续任务的影响。
 
@@ -148,14 +150,23 @@ flowchart LR
 
 #### OpenMV：二维码与颜色识别
 
-OpenMV 使用 `QVGA + RGB565` 图像格式，并关闭自动增益与自动白平衡，配合 PWM 补光降低赛场光照变化对阈值的影响。
+OpenMV 视觉系统由两台摄像头组成，分别安装在前端瞄准机构和机械臂末端。两台设备均使用 `QVGA + RGB565` 图像格式，并关闭自动增益与自动白平衡；结合可调补光灯，降低比赛现场光照变化对 LAB 阈值分割的影响。
 
-- 二维码模式：调用 `find_qrcodes()` 获取三位任务码；
-- 颜色模式：在 LAB 色域中分别检测红、绿、蓝色块；
-- 目标选择：当同色目标存在多个连通区域时，选择像素面积最大的色块；
-- 输出数据：将任务数字或三种颜色的中心 X 坐标发送给 STM32。
+**前端瞄准 OpenMV** 使用 [`前端摄像头.py`](vision/openmv/前端摄像头.py)：
 
-推荐部署脚本：[`vision/openmv/zhenghe.py`](vision/openmv/zhenghe.py)。
+- 默认调用 `find_qrcodes()` 识别三位任务二维码；
+- 接收 STM32 下发的单字节 `0x01` 后切换至颜色识别模式；
+- 在 LAB 色域中检测红、绿、蓝色块，选择像素面积最大的连通区域；
+- 通过 `A3 B3 DATA_1 DATA_2 DATA_3 C3` 发送二维码任务码或三色目标中心 X 坐标。
+
+**机械臂末端 OpenMV** 使用 [`识别靶心坐标.py`](vision/openmv/识别靶心坐标.py)：
+
+- 在机械臂视场内检测红、绿、蓝排爆物；
+- 分别输出三种颜色目标的中心 X/Y 坐标；
+- 通过 `A3 B3 RED_X GREEN_X BLUE_X RED_Y GREEN_Y BLUE_Y C3` 发送给 STM32 `USART1`；
+- STM32 主流程使用目标 X 坐标判断横向对准状态，并使用对应 Y 坐标进行机械臂姿态补偿。
+
+机械臂脚本原始版本已经包含三色 X/Y 计算逻辑；本次仓库整理将发送打包格式对齐到主控现有的 9 字节接收结构，便于双设备按主控接口直接部署。
 
 #### K230：三类救援目标识别
 
@@ -205,10 +216,11 @@ STM32 通过串口向步进驱动器发送位置、速度和加速度命令；�
 
 ## 通信协议
 
-视觉模块与 STM32 均使用带帧头和帧尾的二进制协议，避免直接传输字符串带来的解析歧义。
+视觉模块与 STM32 使用带帧头和帧尾的二进制协议，避免直接传输字符串带来的解析歧义。当前系统包含两套 OpenMV 协议，以及一套 K230 目标检测协议。
 
-### OpenMV → STM32
+### OpenMV 前端瞄准端 → STM32
 
+- 发送脚本：[`vision/openmv/前端摄像头.py`](vision/openmv/前端摄像头.py)
 - 波特率：`115200`
 - OpenMV：`UART3`
 - STM32：`USART2`
@@ -220,8 +232,24 @@ A3 B3 DATA_1 DATA_2 DATA_3 C3
 
 | 工作模式 | `DATA_1` | `DATA_2` | `DATA_3` |
 | --- | --- | --- | --- |
-| 二维码模式 | 排爆颜色码 | 反恐靶颜色码 | 救援目标形状码 |
+| 二维码模式 | 排爆物颜色码 | 反恐靶颜色码 | 救援目标形状码 |
 | 颜色模式 | 红色目标 X | 绿色目标 X | 蓝色目标 X |
+
+STM32 在 `USART2_IRQHandler()` 中接收并校验该帧；当任务码被正确识别后，主流程在排爆和反恐阶段按任务颜色使用对应坐标。
+
+### OpenMV 机械臂端 → STM32
+
+- 发送脚本：[`vision/openmv/识别靶心坐标.py`](vision/openmv/识别靶心坐标.py)
+- 波特率：`115200`
+- OpenMV：`UART3`
+- STM32：`USART1`
+- 帧长度：9 字节
+
+```text
+A3 B3 RED_X GREEN_X BLUE_X RED_Y GREEN_Y BLUE_Y C3
+```
+
+`RED_X/RED_Y`、`GREEN_X/GREEN_Y` 和 `BLUE_X/BLUE_Y` 分别表示三种排爆物的图像中心坐标；未检测到目标时对应坐标为 `0`。STM32 在 `USART1_IRQHandler()` 中接收该帧，并将 `OpenMV_data4..9` 用于排爆目标横向对准、目标距离判断和机械臂姿态补偿。
 
 ### K230 → STM32
 
@@ -237,7 +265,9 @@ A3 B3 CYLINDER_X_L CYLINDER_X_H
       WAIST_X_L    WAIST_X_H C3
 ```
 
-STM32 接收端先校验 `0xA3 0xB3` 帧头和 `0xC3` 帧尾，再组合三个 16 位目标坐标。协议实现分别见：
+STM32 接收端先校验 `0xA3 0xB3` 帧头和 `0xC3` 帧尾，再组合三个 16 位目标坐标。
+
+协议实现分别见：
 
 - [`vision/openmv/README.md`](vision/openmv/README.md)
 - [`vision/k230/hostage-detection/README.md`](vision/k230/hostage-detection/README.md)
@@ -291,7 +321,7 @@ flowchart TD
 │     ├─ libraries/             # STM32F4 标准外设库与 CMSIS
 │     └─ project/MDK(V5)/       # Keil MDK 5 工程
 ├─ vision/
-│  ├─ openmv/                   # 二维码与红/绿/蓝颜色识别
+│  ├─ openmv/                   # 双 OpenMV：前端瞄准 + 机械臂末端定位
 │  └─ k230/hostage-detection/   # K230 三类目标检测与模型
 ├─ hardware/
 │  ├─ pcb/
@@ -327,17 +357,29 @@ cd explorer-eod-rescue-robot
 
 更详细的工程说明见 [`docs/BUILD.md`](docs/BUILD.md)。
 
-### 3. 部署 OpenMV
+### 3. 部署双 OpenMV 脚本
 
-推荐使用集成脚本 [`vision/openmv/zhenghe.py`](vision/openmv/zhenghe.py)：
+#### 前端瞄准 OpenMV
+
+使用 [`vision/openmv/前端摄像头.py`](vision/openmv/前端摄像头.py)：
 
 1. 使用 OpenMV IDE 打开脚本；
 2. 按照实际镜头方向确认 `vflip` 与 `hmirror`；
-3. 在比赛现场重新标定 LAB 阈值与补光亮度；
-4. 将 OpenMV `UART3 TX/RX` 与 STM32 对应串口交叉连接，并共地；
-5. 运行脚本，先进行二维码识别，收到主控命令 `0x01` 后进入颜色检测模式。
+3. 在比赛现场重新标定红、绿、蓝 LAB 阈值和补光亮度；
+4. 将 `UART3 TX/RX` 与 STM32 `USART2` 对应引脚交叉连接，并与主控共地；
+5. 上电后默认识别二维码；主控发送单字节 `0x01` 后进入颜色识别模式。
 
-单独二维码测试可使用 [`识别二维码01.py`](vision/openmv/识别二维码01.py)。
+#### 机械臂末端 OpenMV
+
+使用 [`vision/openmv/识别靶心坐标.py`](vision/openmv/识别靶心坐标.py)：
+
+1. 使用 OpenMV IDE 打开脚本并烧录到机械臂末端摄像头；
+2. 根据机械臂安装方向确认翻转参数和目标 ROI；
+3. 在现场重新标定 LAB 阈值、面积阈值和补光亮度；
+4. 将 `UART3 TX/RX` 与 STM32 `USART1` 对应引脚交叉连接，并与主控共地；
+5. 确认串口监视器中的帧长度为 9 字节，帧格式为 `A3 B3 X_X_X Y_Y_Y C3`。
+
+两台 OpenMV 均使用 `115200 8N1`。实际部署时，前端摄像头和机械臂摄像头应连接到主控的不同串口，不能将两路 TX 直接并联。
 
 ### 4. 部署 K230 模型
 

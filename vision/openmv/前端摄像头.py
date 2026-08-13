@@ -1,9 +1,4 @@
 import sensor, image, pyb, struct, time
-from pyb import Pin, Timer
-
-# 50kHz pin6 timer2 channel1
-light = Timer(2, freq=50000).channel(1, Timer.PWM, pin=Pin("P6"))
-light.pulse_width_percent(100) # 控制亮度 0~100
 
 # 初始化串口
 uart = pyb.UART(3, 115200, timeout_char=1000)
@@ -14,8 +9,11 @@ HEADER2 = 0xB3
 FOOTER  = 0xC3
 
 # 阈值
-red_threshold   = (15, 45, 20, 61, 7, 47)
-green_threshold = (30, 60, -60, -15, 5, 55)
+#red_threshold   = (15, 45, 20, 61, 7, 47)
+#green_threshold = (30, 60, -60, -15, 5, 55)
+#blue_threshold  = (35, 70, -25, 0, -40, -20)
+red_threshold   = (15, 50, 20, 70, 0, 47)      #根据自身阈值情况进行调整，可使用自带阈值编译器
+green_threshold = (30, 60, -60, -15, -10, 55)
 blue_threshold  = (35, 70, -25, 0, -40, -20)
 
 # 模式：0=二维码模式，1=颜色检测模式
@@ -60,8 +58,9 @@ while True:
             uart.write(packet)
             print("Send:", [hex(b) for b in packet])
 
-    # --- 模式1：颜色检测 ---
+    # --- 模式1：小球检测 ---
     elif mode == 1:
+
         red_x = red_y = red_r = 0
         green_x = green_y = green_r = 0
         blue_x = blue_y = blue_r = 0
