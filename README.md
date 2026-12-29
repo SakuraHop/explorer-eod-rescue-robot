@@ -419,7 +419,7 @@ vision/k230/hostage-detection/工科赛人质完整代码.py
 | STM32 构建说明 | [`docs/BUILD.md`](docs/BUILD.md) | - |
 | OpenMV 部署说明 | [`vision/openmv/README.md`](vision/openmv/README.md) | - |
 | K230 部署说明 | [`vision/k230/hostage-detection/README.md`](vision/k230/hostage-detection/README.md) | - |
-| 演示视频 | [`media/demo.mp4`](media/demo.mp4) | MP4 |
+| 演示视频 | [`media/demo.mp4`](media/demo.mp4) · [`media/competition-run.mp4`](media/competition-run.mp4) | MP4 |
 
 ## 实物展示
 
@@ -436,7 +436,8 @@ vision/k230/hostage-detection/工科赛人质完整代码.py
 
 ### 演示视频
 
-点击查看完整演示：[`media/demo.mp4`](media/demo.mp4)
+- 整机功能演示：[`media/demo.mp4`](media/demo.mp4)
+- 赛场完整实跑录像（2 分 31 秒）：[`media/competition-run.mp4`](media/competition-run.mp4)
 
 ## 项目成果
 
