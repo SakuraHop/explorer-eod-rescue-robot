@@ -3,7 +3,7 @@
 
 #include "stm32f4xx.h"
 
-extern int sure,key_count,add,subtract,mision,ceshi;
+extern int sure,key_count;
 
 void key_Init(void);
 void key_add(void);

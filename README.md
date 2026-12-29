@@ -121,15 +121,16 @@ flowchart LR
 - OLED、按键、蜂鸣器和激光输出；
 - 传感器采样、底盘控制和舵机动作定时器。
 
-软件采用任务阶段变量与事件标志组织完整比赛流程，同时保留二维码、减速带、排爆物、反恐靶和救援目标等单项测试入口，便于现场逐模块调试。
+`robot_step()` 处理任务状态和轮速指令。菜单 0 执行完整路线，菜单 1 和 2 分别调试扫码和越障，菜单 3 到 5 用于机构与指示器检查。
 
 关键周期任务：
 
 | 周期任务 | 主要职责 |
 | --- | --- |
-| `TIM7` 1 ms | 读取电压、编码器速度并累计行驶距离 |
+| `TIM7` 1 ms | 交替采样两路 ADC，读取编码器并累计行驶距离 |
 | `TIM6` 1 ms | 执行航向角/角速度串级控制并更新底盘电机输出 |
 | `TIM3` 1 ms | 对机械臂、夹爪和瞄准舵机进行渐进式位置更新 |
+| `TIM2` 100 ms | 按各阶段的等待次数推进任务，达到计数后停表 |
 | UART 中断 | 接收 OpenMV、K230 和 HWT101 数据，解析固定帧格式 |
 
 ### 2. 底盘运动控制
@@ -155,7 +156,7 @@ OpenMV 视觉系统由两台摄像头组成，分别安装在前端瞄准机构�
 **前端瞄准 OpenMV** 使用 [`前端摄像头.py`](vision/openmv/前端摄像头.py)：
 
 - 默认调用 `find_qrcodes()` 识别三位任务二维码；
-- 接收 STM32 下发的单字节 `0x01` 后切换至颜色识别模式；
+- 接收 `0x01` 后切换到颜色识别，接收 `0x00` 后返回扫码模式。
 - 在 LAB 色域中检测红、绿、蓝色块，选择像素面积最大的连通区域；
 - 通过 `A3 B3 DATA_1 DATA_2 DATA_3 C3` 发送二维码任务码或三色目标中心 X 坐标。
 
@@ -166,7 +167,7 @@ OpenMV 视觉系统由两台摄像头组成，分别安装在前端瞄准机构�
 - 通过 `A3 B3 RED_X GREEN_X BLUE_X RED_Y GREEN_Y BLUE_Y C3` 发送给 STM32 `USART1`；
 - STM32 主流程使用目标 X 坐标判断横向对准状态，并使用对应 Y 坐标进行机械臂姿态补偿。
 
-机械臂脚本原始版本已经包含三色 X/Y 计算逻辑；本次仓库整理将发送打包格式对齐到主控现有的 9 字节接收结构，便于双设备按主控接口直接部署。
+两台 OpenMV 都在完成三色测量后再绘制标记。现有协议使用单字节坐标，超过 255 的坐标会饱和到 255，未检测到目标的对应字段为 0。
 
 #### K230：三类救援目标识别
 
@@ -249,7 +250,7 @@ STM32 在 `USART2_IRQHandler()` 中接收并校验该帧；当任务码被正确
 A3 B3 RED_X GREEN_X BLUE_X RED_Y GREEN_Y BLUE_Y C3
 ```
 
-`RED_X/RED_Y`、`GREEN_X/GREEN_Y` 和 `BLUE_X/BLUE_Y` 分别表示三种排爆物的图像中心坐标；未检测到目标时对应坐标为 `0`。STM32 在 `USART1_IRQHandler()` 中接收该帧，并将 `OpenMV_data4..9` 用于排爆目标横向对准、目标距离判断和机械臂姿态补偿。
+主控在 `bsp/uart/bsp_uart.c` 的 `USART1_IRQHandler()` 接收该帧。`latest[ARM_CAMERA].value[0..2]` 依次为红、绿、蓝的 X，`value[3..5]` 为同序 Y。主控按选中的颜色读取同一帧的 X/Y，用于对准和姿态补偿。
 
 ### K230 → STM32
 
@@ -265,20 +266,20 @@ A3 B3 CYLINDER_X_L CYLINDER_X_H
       WAIST_X_L    WAIST_X_H C3
 ```
 
-STM32 接收端先校验 `0xA3 0xB3` 帧头和 `0xC3` 帧尾，再组合三个 16 位目标坐标。
+STM32 校验帧头、帧尾并按小端序解析三路 X。K230 对每类选取最高置信度的框，按 1920 像素宽度换算坐标。无目标时发送全零坐标。
 
-协议实现分别见：
+协议实现可查阅以下文件。
 
 - [`vision/openmv/README.md`](vision/openmv/README.md)
 - [`vision/k230/hostage-detection/README.md`](vision/k230/hostage-detection/README.md)
-- [`firmware/stm32f407/app/main.c`](firmware/stm32f407/app/main.c)
+- [STM32 串口接收](firmware/stm32f407/bsp/uart/bsp_uart.c) 和[帧解析](firmware/stm32f407/app/vision_protocol.h)
 
 ## 完整任务流程
 
 ```mermaid
 flowchart TD
-    boot[系统初始化与传感器校准] --> qr[识别二维码并解析任务]
-    qr --> move1[航向闭环直行]
+    boot[系统初始化与传感器校准] --> qr[直行并识别二维码]
+    qr --> move1[锁定三位任务码后转向]
     move1 --> obstacle[检测减速带并进入越障模式]
     obstacle --> relocalize[航向归位 / 后退复检 / 路程重置]
     relocalize --> eod[排爆区识别指定颜色目标]
@@ -328,6 +329,8 @@ flowchart TD
 │  │  ├─ easyeda/               # 三块 EasyEDA PCB 工程
 │  │  └─ images/                # PCB 展示图片
 │  └─ mechanical/               # SolidWorks 零件与装配体
+├─ tools/build_keil.py          # Windows 全量构建脚本
+├─ tests/                      # 主机回归测试
 ├─ docs/
 │  ├─ competition/              # 赛题原文
 │  ├─ reports/                  # 控制系统与结构设计报告
@@ -349,13 +352,14 @@ cd explorer-eod-rescue-robot
 
 ### 2. 构建 STM32 主控程序
 
-1. 安装 Keil MDK 5 与 STM32F4 Device Pack；
-2. 打开 [`firmware/stm32f407/project/MDK(V5)/Project.uvprojx`](firmware/stm32f407/project/MDK%28V5%29/Project.uvprojx)；
-3. 确认目标器件为 `STM32F407VE`；
-4. 执行 `Rebuild` 并生成固件；
-5. 根据实际下载器配置 Debug 选项并烧录。
+用 Keil MDK 5、Arm Compiler 5 和 STM32F4 Device Pack 构建 `STM32F407VE`。可直接打开 [Keil 工程](firmware/stm32f407/project/MDK%28V5%29/Project.uvprojx) 执行 **Rebuild**，也可在 Windows 仓库根目录运行第一条命令。第二条命令使用本机 GCC 运行主机测试。
 
-更详细的工程说明见 [`docs/BUILD.md`](docs/BUILD.md)。
+```powershell
+python tools/build_keil.py
+python -B -m unittest discover -s tests -v
+```
+
+脚本将固件和日志写入 `.audit/keil/`。本工程已用 ARMCC 5.06 update 6 编译并链接通过。主机测试覆盖 27 种二维码组合及 35 个阶段。工具版本、上电动作和验证范围见[构建与联调](docs/BUILD.md)。
 
 ### 3. 部署双 OpenMV 脚本
 
@@ -367,7 +371,7 @@ cd explorer-eod-rescue-robot
 2. 按照实际镜头方向确认 `vflip` 与 `hmirror`；
 3. 在比赛现场重新标定红、绿、蓝 LAB 阈值和补光亮度；
 4. 将 `UART3 TX/RX` 与 STM32 `USART2` 对应引脚交叉连接，并与主控共地；
-5. 上电后默认识别二维码；主控发送单字节 `0x01` 后进入颜色识别模式。
+5. 上电默认扫码。主控发 `0x01` 进入颜色模式，发 `0x00` 返回扫码。
 
 #### 机械臂末端 OpenMV
 

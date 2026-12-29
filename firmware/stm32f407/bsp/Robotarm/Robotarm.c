@@ -8,25 +8,33 @@ float MAX_y3=1020,MIN_y3=-980;
 float MAX_j1=700,MIN_j1=0;
 
 static uint8_t txBuffer3[16];  		// 发送缓冲区
-static uint8_t txIndex3 = 0;    	// 当前发送位置
-static uint8_t txLength3 = 0;   	// 总数据长度
+static volatile uint8_t txIndex3 = 0;    	// 当前发送位置
+static volatile uint8_t txLength3 = 0;   	// 总数据长度
 
 /******************************************************************
 串口命令发送
 ******************************************************************/
-void usart3_SendCmd(uint8_t* cmd, uint8_t len)
+bool usart3_SendCmd(const uint8_t *cmd, uint8_t len)
 {
-    // 拷贝数据到发送缓冲区
+    uint32_t mask;
+    if (!cmd || len == 0 || len > sizeof(txBuffer3)) return false;
+    mask = __get_PRIMASK();
+    __disable_irq();
+    if (txIndex3 < txLength3) {
+        __set_PRIMASK(mask);
+        return false;
+    }
     memcpy(txBuffer3, cmd, len);
     txIndex3 = 0;
     txLength3 = len;
-    // 使能发送中断
     USART_ITConfig(USART3, USART_IT_TXE, ENABLE);
+    __set_PRIMASK(mask);
+    return true;
 }
 /************************************************uint8_t a[]={ 0x01,0xfd }
 机械臂步进电机串口发送位置-速度-加速度数据包
 *************************************************/
-void Emm_V5_Pos_Control(uint8_t addr, uint8_t dir, uint16_t vel, uint8_t acc, uint32_t clk, bool raF, bool snF)
+bool Emm_V5_Pos_Control(uint8_t addr, uint8_t dir, uint16_t vel, uint8_t acc, uint32_t clk, bool raF, bool snF)
 {
   uint8_t cmd[16] = {0};
 
@@ -44,28 +52,20 @@ void Emm_V5_Pos_Control(uint8_t addr, uint8_t dir, uint16_t vel, uint8_t acc, ui
   cmd[11] =  snF;
   cmd[12] =  0x6B;
 
-  usart3_SendCmd(cmd, 13);
+  return usart3_SendCmd(cmd, 13);
 }
 /******************************************************************
 串口3中断接收和发送
 ******************************************************************/
 void USART3_IRQHandler(void)
 {
-	if(USART_GetITStatus(USART3, USART_IT_RXNE) == SET)
-	{
-		uint8_t data = USART_ReceiveData(USART3);
-		USART_ClearITPendingBit(USART3, USART_IT_RXNE);
-	}
-	else if (USART_GetITStatus(USART3, USART_IT_TXE) == SET)
-	{
-        if(txIndex3 < txLength3)
-		{
+    uint8_t byte;
+    (void)uart_receive(USART3, &byte);
+    if (USART_GetITStatus(USART3, USART_IT_TXE) == SET) {
+        if (txIndex3 < txLength3)
             USART_SendData(USART3, txBuffer3[txIndex3++]);
-        } else 
-		{
+        if (txIndex3 >= txLength3)
             USART_ITConfig(USART3, USART_IT_TXE, DISABLE);
-        }
-        USART_ClearITPendingBit(USART3, USART_IT_TXE);
     }
 }
 /************************************************
@@ -90,12 +90,14 @@ void Robotarm1_Init(u16 arr,u16 psc)
 	GPIO_PinAFConfig(GPIOE,GPIO_PinSource5,GPIO_AF_TIM9); 
 	GPIO_PinAFConfig(GPIOE,GPIO_PinSource6,GPIO_AF_TIM9);
 	
+	TIM_TimeBaseStructInit(&TIM_TimeBaseStructure);
 	TIM_TimeBaseStructure.TIM_Period = arr;
 	TIM_TimeBaseStructure.TIM_Prescaler = psc;
 	TIM_TimeBaseStructure.TIM_ClockDivision = TIM_CKD_DIV1; 
 	TIM_TimeBaseStructure.TIM_CounterMode = TIM_CounterMode_Up; 
 	TIM_TimeBaseInit(TIM9, &TIM_TimeBaseStructure); 
 
+	TIM_OCStructInit(&TIM_OCInitStructure);
  	TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1; 
 	TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable; 
 	TIM_OCInitStructure.TIM_Pulse = 0; 
@@ -108,7 +110,6 @@ void Robotarm1_Init(u16 arr,u16 psc)
 	TIM_OC1PreloadConfig(TIM9, TIM_OCPreload_Enable);
 	TIM_OC2PreloadConfig(TIM9, TIM_OCPreload_Enable);
 	
-	TIM_CtrlPWMOutputs(TIM9,ENABLE);
 
 	TIM_Cmd(TIM9, ENABLE);
 }
@@ -133,12 +134,14 @@ void Robotarm2_Init(u16 arr,u16 psc)
 	
 	GPIO_PinAFConfig(GPIOB,GPIO_PinSource9,GPIO_AF_TIM11); 
 	
+	TIM_TimeBaseStructInit(&TIM_TimeBaseStructure);
 	TIM_TimeBaseStructure.TIM_Period = arr;
 	TIM_TimeBaseStructure.TIM_Prescaler = psc;
 	TIM_TimeBaseStructure.TIM_ClockDivision = TIM_CKD_DIV1; 
 	TIM_TimeBaseStructure.TIM_CounterMode = TIM_CounterMode_Up; 
 	TIM_TimeBaseInit(TIM11, &TIM_TimeBaseStructure); 
 
+	TIM_OCStructInit(&TIM_OCInitStructure);
  	TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1; 
 	TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable; 
 	TIM_OCInitStructure.TIM_Pulse = 0; 
@@ -149,7 +152,6 @@ void Robotarm2_Init(u16 arr,u16 psc)
 	
 	TIM_OC1PreloadConfig(TIM11, TIM_OCPreload_Enable);
 
-	TIM_CtrlPWMOutputs(TIM11,ENABLE);
 	
 	TIM_Cmd(TIM11, ENABLE);
 }
@@ -174,12 +176,14 @@ void Robotarm3_Init(u16 arr,u16 psc)
 	
 	GPIO_PinAFConfig(GPIOB,GPIO_PinSource8,GPIO_AF_TIM10); 
 	
+	TIM_TimeBaseStructInit(&TIM_TimeBaseStructure);
 	TIM_TimeBaseStructure.TIM_Period = arr;
 	TIM_TimeBaseStructure.TIM_Prescaler = psc;
 	TIM_TimeBaseStructure.TIM_ClockDivision = TIM_CKD_DIV1; 
 	TIM_TimeBaseStructure.TIM_CounterMode = TIM_CounterMode_Up; 
 	TIM_TimeBaseInit(TIM10, &TIM_TimeBaseStructure); 
 
+	TIM_OCStructInit(&TIM_OCInitStructure);
  	TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1; 
 	TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable; 
 	TIM_OCInitStructure.TIM_Pulse = 0; 
@@ -190,7 +194,6 @@ void Robotarm3_Init(u16 arr,u16 psc)
 	
 	TIM_OC1PreloadConfig(TIM10, TIM_OCPreload_Enable);
 
-	TIM_CtrlPWMOutputs(TIM10,ENABLE);
 	
 	TIM_Cmd(TIM10, ENABLE);
 }

@@ -29,7 +29,6 @@
 
 void moto_Init(uint16_t per,uint16_t pre);
 void IN_GPIO_Init(void);
-int abs(int p);
 void moto_pwm_limit(int *speedLU,int *speedLD,int *speedRU,int *speedRD);
 void Load(int speedLU,int speedLD,int speedRU,int speedRD);
 

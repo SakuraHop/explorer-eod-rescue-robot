@@ -11,6 +11,6 @@
 - 中断与芯片配置：`module/`
 - ST/CMSIS 第三方库：`libraries/`
 
-团队自有 `.c/.h` 文件在仓库整理时由 GBK 转成 UTF-8，代码内容和工程相对路径未做功能性改写。
+`app/vision_protocol.h` 定义帧解析、时效检查和任务码规则。三路相机的中断入口在 `bsp/uart/bsp_uart.c`，主循环在 `app/main.c` 中读取同一时刻的快照。
 
-当前整理环境没有可用的 Keil `UV4.exe`，因此还需在安装 Keil MDK 5 的电脑上执行一次真实 `Rebuild`。
+从仓库根目录运行 `python tools/build_keil.py` 即可重建固件，或用 µVision 直接打开工程。依赖、主机回归测试、接线和上机检查见[构建与联调](../../docs/BUILD.md)。

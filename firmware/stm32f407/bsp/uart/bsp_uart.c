@@ -2,7 +2,53 @@
 
 #include <stdio.h>
 
-uint8_t txData1 = 0,txData2 = 0,txData6 = 0,txData4 = 0;
+#include "board.h"
+
+static volatile uint8_t txData1, txData2, txData6;
+volatile VisionSample camera[CAMERA_COUNT];
+
+static VisionRx receivers[CAMERA_COUNT];
+
+void camera_reset(CameraId id)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    receivers[id].used = 0;
+    camera[id].ready = false;
+    __set_PRIMASK(mask);
+}
+
+static void camera_irq(USART_TypeDef *port, CameraId id, uint8_t tx)
+{
+    VisionRx *rx = &receivers[id];
+    uint8_t byte;
+    int received = uart_receive(port, &byte);
+    if (received < 0) {
+        rx->used = 0;
+    } else if (received && vision_push(rx, byte, id == FRONT ? 6 : 9)) {
+        volatile VisionSample *sample = &camera[id];
+        unsigned i;
+        if (id == RESCUE) {
+            for (i = 0; i < 3; ++i) {
+                uint16_t x = vision_le16(&rx->data[2 + 2 * i]);
+                sample->value[i] = x < 1920U ? x : 0;
+            }
+        } else {
+            for (i = 0; i < (id == FRONT ? 3 : 6); ++i)
+                sample->value[i] = rx->data[2 + i];
+        }
+        sample->received_ms = robot_ms;
+        sample->ready = true;
+    }
+    if (USART_GetITStatus(port, USART_IT_TXE) == SET) {
+        USART_SendData(port, tx);
+        USART_ITConfig(port, USART_IT_TXE, DISABLE);
+    }
+}
+
+void USART1_IRQHandler(void) { camera_irq(USART1, ARM_CAMERA, txData1); }
+void USART2_IRQHandler(void) { camera_irq(USART2, FRONT, txData2); }
+void USART6_IRQHandler(void) { camera_irq(USART6, RESCUE, txData6); }
 
 /******************************************************************
 OpenMV串口初始化
@@ -183,7 +229,7 @@ void uart5_Init(uint32_t __Baud)
 	USART_Init(UART5,&USART_InitStructure);
 	
 	USART_ClearFlag(UART5,USART_FLAG_RXNE);
-	USART_ITConfig(UART5, USART_IT_RXNE, ENABLE);
+	USART_ITConfig(UART5, USART_IT_RXNE, DISABLE);
 	USART_Cmd(UART5,ENABLE);
 }
 void uart4_Init(uint32_t __Baud)
@@ -293,8 +339,11 @@ void USART6_SendByte(uint8_t Byte)
 }
 int fputc(int ch, FILE *f)
 {
+    uint32_t budget = SystemCoreClock / 1000U;
+    (void)f;
+    while (USART_GetFlagStatus(UART5, USART_FLAG_TXE) == RESET) {
+        if (!--budget) return EOF;
+    }
     USART_SendData(UART5, (uint8_t)ch);
-	while( RESET == USART_GetFlagStatus(UART5, USART_FLAG_TXE) )
-	{}
     return ch;
 }

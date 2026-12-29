@@ -1,4 +1,5 @@
 #include "moto.h"
+#include <stdlib.h>
 
 int PWM_MAX=700,PWM_MIN=-700;
 
@@ -14,6 +15,7 @@ void moto_Init(uint16_t per,uint16_t pre)
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_TIM1,ENABLE);
     RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOE,ENABLE);
 
+    GPIO_StructInit(&GPIO_InitStructure);
     GPIO_InitStructure.GPIO_Pin = GPIO_Pin_9|GPIO_Pin_11|GPIO_Pin_13|GPIO_Pin_14;
     GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF;
     GPIO_InitStructure.GPIO_Speed = GPIO_Speed_100MHz;
@@ -80,15 +82,6 @@ void IN_GPIO_Init(void)
     GPIO_Init(GPIOE, &GPIO_InitStructure);
 }
 /************************************************
-绝对值函数
-*************************************************/
-int abs(int p)
-{
-	int q;
-	q=p>0?p:(-p);
-	return q;
-}
-/************************************************
 直流电机PWM限幅
 *************************************************/
 void moto_pwm_limit(int *speedLU,int *speedLD,int *speedRU,int *speedRD)
@@ -110,6 +103,7 @@ void moto_pwm_limit(int *speedLU,int *speedLD,int *speedRU,int *speedRD)
 ******************************************************************/
 void Load(int speedLU,int speedLD,int speedRU,int speedRD)
 {
+    moto_pwm_limit(&speedLU, &speedLD, &speedRU, &speedRD);
     if( speedLU>0 )
     {
         AIN1_OUT(0);

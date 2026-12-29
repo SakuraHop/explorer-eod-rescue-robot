@@ -17,8 +17,7 @@
 #define SAMPLES           30
 
 void adc_Init(void);
-unsigned int Get_adc_Value0(char CHx);
-unsigned int Get_adc_Value2(char CHx);
+void adc_poll(void);
 float Get_V_value0(void);
 float Get_V_value2(void);
 

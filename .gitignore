@@ -1,6 +1,7 @@
 # Keil MDK generated output
 **/Listings/
 **/Objects/
+.audit/keil/
 *.axf
 *.elf
 *.hex

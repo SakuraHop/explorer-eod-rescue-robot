@@ -13,6 +13,7 @@ void adc_Init(void)
 	RCC_AHB1PeriphClockCmd (RCC_V_GPIO, ENABLE);
 	RCC_APB2PeriphClockCmd(RCU_V_ADC, ENABLE);
 
+	GPIO_StructInit(&GPIO_InitStructure);
 	GPIO_InitStructure.GPIO_Pin = GPIO_V_O|GPIO_V_2;
 	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AN;
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_100MHz;
@@ -27,83 +28,48 @@ void adc_Init(void)
 
 	ADC_CommonInit(&ADC_CommonInitStruct);
 
+	ADC_StructInit(&ADC_InitStruct);
 	ADC_InitStruct.ADC_ContinuousConvMode = DISABLE;
 	ADC_InitStruct.ADC_DataAlign=ADC_DataAlign_Right;
 	ADC_InitStruct.ADC_ExternalTrigConvEdge=ADC_ExternalTrigConvEdge_None;
-	ADC_InitStruct.ADC_NbrOfConversion=2;
+	ADC_InitStruct.ADC_NbrOfConversion=1;
 	ADC_InitStruct.ADC_Resolution=ADC_Resolution_12b;
-	ADC_InitStruct.ADC_ScanConvMode = ENABLE;
+	ADC_InitStruct.ADC_ScanConvMode = DISABLE;
 
 	ADC_Init(PORT_ADC, &ADC_InitStruct);
 
 	ADC_Cmd(PORT_ADC, ENABLE);
+    ADC_RegularChannelConfig(PORT_ADC, CHANNEL_ADC0, 1, ADC_SampleTime_84Cycles);
+    ADC_SoftwareStartConv(PORT_ADC);
 }
-/******************************************************************
-读取adc值
-******************************************************************/
-unsigned int Get_adc_Value0(char CHx)
+
+static uint16_t average[2];
+
+/* Consume one completed conversion per tick; never wait for EOC in TIM7. */
+void adc_poll(void)
 {
-	unsigned char i = 0;
-	unsigned int AdcValue = 0;
-
-	ADC_RegularChannelConfig(PORT_ADC, CHx,2, ADC_SampleTime_84Cycles );
-
-	ADC_SoftwareStartConv(PORT_ADC);
-
-	for(i=0; i< SAMPLES; i++)
-	{
-		AdcValue += ADC_GetConversionValue(PORT_ADC);
-	}
-	
-	AdcValue = AdcValue / SAMPLES;
-
-	return AdcValue;
+    static uint32_t sum[2];
+    static unsigned count[2], channel;
+    if (ADC_GetFlagStatus(PORT_ADC, ADC_FLAG_EOC) == RESET) return;
+    sum[channel] += ADC_GetConversionValue(PORT_ADC);
+    if (++count[channel] == SAMPLES) {
+        average[channel] = (uint16_t)(sum[channel] / SAMPLES);
+        count[channel] = 0;
+        sum[channel] = 0;
+    }
+    channel ^= 1U;
+    ADC_RegularChannelConfig(PORT_ADC, channel ? CHANNEL_ADC2 : CHANNEL_ADC0,
+                             1, ADC_SampleTime_84Cycles);
+    ADC_SoftwareStartConv(PORT_ADC);
 }
-unsigned int Get_adc_Value2(char CHx)
-{
-	unsigned char i = 0;
-	unsigned int AdcValue = 0;
 
-	ADC_RegularChannelConfig(PORT_ADC, CHx, 1, ADC_SampleTime_84Cycles );
-
-	ADC_SoftwareStartConv(PORT_ADC);
-
-	for(i=0; i< SAMPLES; i++)
-	{
-		AdcValue += ADC_GetConversionValue(PORT_ADC);
-	}
-	
-	AdcValue = AdcValue / SAMPLES;
-
-	return AdcValue;
-}
-/******************************************************************
-读取小车电量百分比
-******************************************************************/
+/* Voltage relative to 12.6 V, not a calibrated state-of-charge estimate. */
 float Get_V_value0(void)
 {
-    int adc_max = 4095;
-    int adc_new = 0;
-    float Percentage_value = 0;
-
-    adc_new = Get_adc_Value0(CHANNEL_ADC0);
-
-    Percentage_value = (adc_new* 3.3f*10/adc_max) *100/12.6f;
-	
-    return Percentage_value;
+    return average[0] * (3.3f * 10.0f * 100.0f / (4095.0f * 12.6f));
 }
-/******************************************************************
-读取机械臂电量百分比
-******************************************************************/
+
 float Get_V_value2(void)
 {
-    int adc_max = 4095;
-    int adc_new = 0;
-    float Percentage_value = 0;
-
-    adc_new = Get_adc_Value2(CHANNEL_ADC2);
-
-    Percentage_value = (adc_new* 3.3f*10/adc_max) *100/12.6f;
-	
-    return Percentage_value;
+    return average[1] * (3.3f * 10.0f * 100.0f / (4095.0f * 12.6f));
 }

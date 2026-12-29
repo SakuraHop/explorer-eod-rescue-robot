@@ -2,9 +2,9 @@
 #include "oledfont.h"  	 
 #include "board.h"
 
-#include <stdlib.h>
+#include <math.h>
 
-u8 OLED_GRAM[144][8];
+static u8 OLED_GRAM[128][8];
 
 //反显函数
 void OLED_ColorTurn(u8 i)
@@ -152,6 +152,7 @@ void OLED_Clear(void)
 void OLED_DrawPoint(u8 x,u8 y,u8 t)
 {
 	u8 i,m,n;
+	if (x >= 128 || y >= 64) return;
 	i=y/8;
 	m=y%8;
 	n=1<<m;
@@ -171,10 +172,12 @@ void OLED_DrawPoint(u8 x,u8 y,u8 t)
 //mode:0,反色显示;1,正常显示
 void OLED_ShowChar(u8 x,u8 y,u8 chr,u8 size1,u8 mode)
 {
+    if (x >= 128 || y >= 64) return;
 	u8 i,m,temp,size2,chr1;
 	u8 x0=x,y0=y;
 	if(size1==8)size2=6;
 	else size2=(size1/8+((size1%8)?1:0))*(size1/2);  //得到字体一个字符对应点阵集所占的字节数
+	if (chr < 32 || chr > 126) return;
 	chr1=chr-' ';  //计算偏移后的值
 	for(i=0;i<size2;i++)
 	{
@@ -202,19 +205,30 @@ void OLED_ShowChar(u8 x,u8 y,u8 chr,u8 size1,u8 mode)
 }
 
 
-//显示字符串
-//x,y:起点坐标  
-//size1:字体大小 
-//*chr:字符串起始地址 
-//mode:0,反色显示;1,正常显示
-void OLED_ShowString(u8 x,u8 y,u8 *chr,u8 size1,u8 mode)
+void OLED_ClearPoint(u8 x, u8 y)
 {
-	while((*chr>=' ')&&(*chr<='~'))//判断是不是非法字符!
-	{
-		OLED_ShowChar(x,y,*chr,size1,mode);
-		if(size1==8)x+=6;
-		else x+=size1/2;
-		chr++;
+    OLED_DrawPoint(x, y, 0);
+}
+
+void OLED_ShowChar6x8(u8 x, u8 y, u8 chr, u8 mode)
+{
+    OLED_ShowChar(x, y, chr, 8, mode);
+}
+
+static u8 glyph_width(u8 size)
+{
+    if (size == 8) return 6;
+    if (size == 12 || size == 16 || size == 24) return size / 2;
+    return 0;
+}
+
+void OLED_ShowString(u8 x, u8 y, u8 *chr, u8 size, u8 mode)
+{
+    u8 width = glyph_width(size);
+    if (!chr || !width) return;
+    while (*chr >= ' ' && *chr <= '~' && x + width <= 128) {
+        OLED_ShowChar(x, y, *chr++, size, mode);
+        x += width;
     }
 }
 
@@ -235,39 +249,36 @@ u32 OLED_Pow(u8 m,u8 n)
 //len :数字的位数
 //size:字体大小
 //mode:0,反色显示;1,正常显示
-void OLED_ShowNum(u8 x,u8 y,u32 num,u8 len,u8 size1,u8 mode)
+void OLED_ShowNum(u8 x, u8 y, u32 num, u8 len, u8 size, u8 mode)
 {
-	u8 t,temp,m=0;
-	if(size1==8)m=2;
-	for(t=0;t<len;t++)
-	{
-		temp=(num/OLED_Pow(10,len-t-1))%10;
-			if(temp==0)
-			{
-				OLED_ShowChar(x+(size1/2+m)*t,y,'0',size1,mode);
-      }
-			else 
-			{
-			  OLED_ShowChar(x+(size1/2+m)*t,y,temp+'0',size1,mode);
-			}
-  }
+    u8 width = glyph_width(size);
+    if (!width || len > 10 || x + width * len > 128) return;
+    for (u8 i = 0; i < len; ++i) {
+        u8 digit = (num / OLED_Pow(10, len - i - 1)) % 10;
+        OLED_ShowChar(x + width * i, y, digit + '0', size, mode);
+    }
 }
 
-//显示浮点数字
-void OLED_ShowFloat(u8 x, u8 y, float num, u8 int_len, u8 frac_len, u8 size1, u8 mode)
+void OLED_ShowFloat(u8 x, u8 y, float num, u8 int_len, u8 frac_len, u8 size, u8 mode)
 {
-    u32 int_part = (u32)num;           // 整数部分
-    float frac_part = num - int_part;   // 小数部分
-    
-    // 显示整数部分
-    OLED_ShowNum(x, y, int_part, int_len, size1, mode);
-    
-    // 显示小数点
-    OLED_ShowChar(x + (size1/2) * int_len, y, '.', size1, mode);
-    
-    // 显示小数部分（放大并取整）
-    u32 frac_num = (u32)(frac_part * OLED_Pow(10, frac_len));
-    OLED_ShowNum(x + (size1/2) * (int_len + 1), y, frac_num, frac_len, size1, mode);
+    u8 width = glyph_width(size);
+    if (!width || !int_len || int_len > 10 || frac_len > 9) return;
+    if (x + width * (int_len + frac_len + (frac_len != 0)) > 128) return;
+    /* The status screen renders the sign separately. */
+    if (!isfinite(num) || num < 0 || num >= 4294967296.0f) return;
+    u32 whole = (u32)num;
+    u32 scale = OLED_Pow(10, frac_len);
+    u32 fraction = (u32)((num - whole) * scale + 0.5f);
+    if (fraction >= scale) {
+        ++whole;
+        fraction -= scale;
+    }
+    OLED_ShowNum(x, y, whole, int_len, size, mode);
+    if (frac_len) {
+        x += width * int_len;
+        OLED_ShowChar(x, y, '.', size, mode);
+        OLED_ShowNum(x + width, y, fraction, frac_len, size, mode);
+    }
 }
 
 //OLED的初始化
@@ -279,7 +290,7 @@ void OLED_Init(void)
     //GPIO初始化设置
     GPIO_InitStructure.GPIO_Pin = GPIO_Pin_11|GPIO_Pin_12;
     GPIO_InitStructure.GPIO_Mode = GPIO_Mode_OUT;//普通输出模式
-    GPIO_InitStructure.GPIO_OType = GPIO_OType_OD;//推挽输出
+    GPIO_InitStructure.GPIO_OType = GPIO_OType_OD;//开漏输出
     GPIO_InitStructure.GPIO_Speed = GPIO_Speed_100MHz;//100MHz
 	GPIO_InitStructure.GPIO_PuPd = GPIO_PuPd_UP;//上拉
     GPIO_Init(GPIOB, &GPIO_InitStructure);//初始化

@@ -1,6 +1,6 @@
 #include "board.h"
 
-static __IO uint32_t g_system_tick = 0;
+volatile uint32_t robot_ms;  // TIM3, 1 ms
 
 void board_Init(void)
 {
@@ -90,7 +90,7 @@ void delay_us(uint32_t _us)
             if (tnow < told)
                 tcnt += told - tnow;
             else
-                tcnt += SysTick->LOAD - tnow + told;
+                tcnt += SysTick->LOAD + 1U - tnow + told;
             told = tnow;
             if (tcnt >= ticks)
                 break;

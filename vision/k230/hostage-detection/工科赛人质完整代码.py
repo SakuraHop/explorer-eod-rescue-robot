@@ -1,4 +1,5 @@
 import gc
+import time
 import os
 
 import aicube
@@ -55,19 +56,39 @@ def two_side_pad_param(input_size, output_size):
     top = int(round(dh - 0.1))
     bottom = int(round(dh + 0.1))
     left = int(round(dw - 0.1))
-    right = int(round(dw - 0.1))
+    right = int(round(dw + 0.1))
     return top, bottom, left, right, ratio
 
 
 def read_deploy_config(config_path):
-    # 打开JSON文件以进行读取deploy_config
     with open(config_path, "r") as json_file:
-        try:
-            # 从文件中加载JSON数据
-            config = ujson.load(json_file)
-        except ValueError as e:
-            print("JSON 解析错误:", e)
-    return config
+        return ujson.load(json_file)
+
+
+def valid_box(box, labels):
+    return (box is not None and len(box) >= 6 and isinstance(box[0], int)
+            and 0 <= box[0] < len(labels) and 0.0 <= box[1] <= 1.0
+            and box[4] > box[2] and box[5] > box[3])
+
+
+def rescue_packet(detections, labels, frame_width):
+    """Use the fixed 1920-wide calibration even when displaying on the LCD."""
+    order = ("cylinder", "cone", "waist drum")
+    centers = [0, 0, 0]
+    scores = [-1.0, -1.0, -1.0]
+    for box in detections or ():
+        if not valid_box(box, labels) or box[4] <= 0 or box[2] >= frame_width:
+            continue
+        label = labels[box[0]]
+        if label not in order:
+            continue
+        idx = order.index(label)
+        if box[1] > scores[idx]:
+            left = int(box[2] * 1920 // frame_width)
+            width = int((box[4] - box[2]) * 1920 // frame_width)
+            centers[idx] = max(1, min(1919, left + width // 2))
+            scores[idx] = box[1]
+    return struct.pack("<2B3H1B", HEADER1, HEADER2, centers[0], centers[1], centers[2], FOOTER)
 
 
 def detection():
@@ -83,8 +104,11 @@ def detection():
     color_four = get_colors(num_classes)
     nms_option = deploy_conf["nms_option"]
     model_type = deploy_conf["model_type"]
-    if model_type == "AnchorBaseDet":
-        anchors = deploy_conf["anchors"][0] + deploy_conf["anchors"][1] + deploy_conf["anchors"][2]
+    if model_type != "AnchorBaseDet":
+        raise ValueError("Expected an AnchorBaseDet model")
+    anchors = deploy_conf["anchors"][0] + deploy_conf["anchors"][1] + deploy_conf["anchors"][2]
+    if any(name not in labels for name in ("cylinder", "cone", "waist drum")):
+        raise ValueError("Missing rescue model classes")
     kmodel_frame_size = img_size
     frame_size = [OUT_RGB888P_WIDTH, OUT_RGB888P_HEIGH]
     strides = [8, 16, 32]
@@ -135,104 +159,69 @@ def detection():
     ai2d_input_tensor = None
     data = np.ones((1, 3, kmodel_frame_size[1], kmodel_frame_size[0]), dtype=np.uint8)
     ai2d_output_tensor = nn.from_numpy(data)
-    while True:
-        with ScopedTiming("total", debug_mode > 0):
-            rgb888p_img = sensor.snapshot(chn=CAM_CHN_ID_2)
-            if rgb888p_img.format() == image.RGBP888:
-                ai2d_input = rgb888p_img.to_numpy_ref()
-                ai2d_input_tensor = nn.from_numpy(ai2d_input)
-                # 使用ai2d进行预处理
-                ai2d_builder.run(ai2d_input_tensor, ai2d_output_tensor)
-                # 设置模型输入
-                kpu.set_input_tensor(0, ai2d_output_tensor)
-                # 模型推理
-                kpu.run()
-                # 获取模型输出
-                results = []
-                for i in range(kpu.outputs_size()):
-                    out_data = kpu.get_output_tensor(i)
-                    result = out_data.to_numpy()
-                    result = result.reshape((result.shape[0] * result.shape[1] * result.shape[2] * result.shape[3]))
-                    del out_data
-                    results.append(result)
-                # 使用aicube模块封装的接口进行后处理
-                det_boxes = aicube.anchorbasedet_post_process(
-                    results[0],
-                    results[1],
-                    results[2],
-                    kmodel_frame_size,
-                    frame_size,
-                    strides,
-                    num_classes,
-                    confidence_threshold,
-                    nms_threshold,
-                    anchors,
-                    nms_option,
-                )
-                # 绘制结果
-                osd_img.clear()
-                if det_boxes:
-                    # 初始化中心点
-                    centers = {
-                        "cylinder":(0),
-                        "cone":(0),
-                        "waist drum":(0)
-                    }
+    try:
+        while True:
+            with ScopedTiming("total", debug_mode > 0):
+                rgb888p_img = sensor.snapshot(chn=CAM_CHN_ID_2)
+                if rgb888p_img.format() == image.RGBP888:
+                    ai2d_input = rgb888p_img.to_numpy_ref()
+                    ai2d_input_tensor = nn.from_numpy(ai2d_input)
+                    # 使用ai2d进行预处理
+                    ai2d_builder.run(ai2d_input_tensor, ai2d_output_tensor)
+                    # 设置模型输入
+                    kpu.set_input_tensor(0, ai2d_output_tensor)
+                    # 模型推理
+                    kpu.run()
+                    # 获取模型输出
+                    results = []
+                    for i in range(kpu.outputs_size()):
+                        out_data = kpu.get_output_tensor(i)
+                        result = out_data.to_numpy()
+                        result = result.reshape((result.shape[0] * result.shape[1] * result.shape[2] * result.shape[3]))
+                        del out_data
+                        results.append(result)
+                    # 使用aicube模块封装的接口进行后处理
+                    det_boxes = aicube.anchorbasedet_post_process(
+                        results[0],
+                        results[1],
+                        results[2],
+                        kmodel_frame_size,
+                        frame_size,
+                        strides,
+                        num_classes,
+                        confidence_threshold,
+                        nms_threshold,
+                        anchors,
+                        nms_option,
+                    )
+                    # An empty result is a fresh observation, not a silent link.
+                    serial.write(rescue_packet(det_boxes, labels, OUT_RGB888P_WIDTH))
+                    osd_img.clear()
+                    for box in det_boxes or ():
+                        if not valid_box(box, labels) or box[0] >= len(color_four):
+                            continue
+                        x1, y1, x2, y2 = box[2], box[3], box[4], box[5]
+                        x = max(0, int(x1 * DISPLAY_WIDTH // OUT_RGB888P_WIDTH))
+                        y = max(0, int(y1 * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH))
+                        w = min(DISPLAY_WIDTH, int(x2 * DISPLAY_WIDTH // OUT_RGB888P_WIDTH)) - x
+                        h = min(DISPLAY_HEIGHT, int(y2 * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH)) - y
+                        if w <= 0 or h <= 0:
+                            continue
+                        color = color_four[box[0]][1:]
+                        text = labels[box[0]] + " " + str(round(box[1], 2))
+                        osd_img.draw_rectangle(x, y, w, h, color=color)
+                        osd_img.draw_string_advanced(x, max(0, y - 40), 32, text, color=color)
 
-                    order = ["cylinder", "cone", "waist drum"]  # 固定顺序
-                    for det_boxe in det_boxes:
-                        x1, y1, x2, y2 = det_boxe[2], det_boxe[3], det_boxe[4], det_boxe[5]
-                        x = int(x1 * DISPLAY_WIDTH // OUT_RGB888P_WIDTH)
-                        y = int(y1 * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH)
-                        w = int((x2 - x1) * DISPLAY_WIDTH // OUT_RGB888P_WIDTH)
-                        h = int((y2 - y1) * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH)
-                        # 计算中心点
-                        center_x = x + w // 2
-                        osd_img.draw_rectangle(x, y, w, h, color=color_four[det_boxe[0]][1:])
-                        text = labels[det_boxe[0]] + " " + str(round(det_boxe[1], 2))
-
-                        label = labels[det_boxe[0]]
-                        print(center_x)
-                        if label in centers:
-                            centers[label] = (center_x)
-
-                        osd_img.draw_string_advanced(x, y - 40, 32, text, color=color_four[det_boxe[0]][1:])
-
-
-                    data_list = []
-                    for name in order:
-                        cx = centers[name]
-                        data_list.extend([cx])
-                    #print("六个数据顺序(x,y):", data_list)
-
-                    #加串口通信
-                    packet = struct.pack(
-                            "<2B3H1B",
-                            HEADER1,                # 起始标志1
-                            HEADER2,
-                            data_list[0],
-                            data_list[1],  #cylinder
-                            data_list[2],
-                            FOOTER                  # 结束标志
-                                    )
-                    serial.write(packet)
-
-                Display.show_image(osd_img, 0, 0, Display.LAYER_OSD3)
-                gc.collect()
-            rgb888p_img = None
-    del ai2d_input_tensor
-    del ai2d_output_tensor
-    # 停止摄像头输出
-    sensor.stop()
-    # 去初始化显示设备
-    Display.deinit()
-    # 释放媒体缓冲区
-    MediaManager.deinit()
-    gc.collect()
-    time.sleep(1)
-    nn.shrink_memory_pool()
-    print("det_infer end")
-    return 0
+                    Display.show_image(osd_img, 0, 0, Display.LAYER_OSD3)
+                    gc.collect()
+                rgb888p_img = None
+    finally:
+        sensor.stop()
+        Display.deinit()
+        MediaManager.deinit()
+        gc.collect()
+        time.sleep(1)
+        nn.shrink_memory_pool()
 
 
 if __name__ == "__main__":

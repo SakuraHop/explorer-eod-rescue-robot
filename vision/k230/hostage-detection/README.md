@@ -1,6 +1,6 @@
 # K230 人质/目标识别部署
 
-本目录是从独立 K230 视觉工程中恢复出的可部署文件集，与主控 STM32F407 的 MaixCAM 数据通道配套。
+本目录是从独立 K230 视觉工程中恢复出的可部署文件集，通过 USART6 与 STM32F407 主控通信。
 
 ## 文件
 
@@ -46,11 +46,9 @@ A3 B3 [cylinder_x: uint16 little-endian]
 struct.pack("<2B3H1B", HEADER1, HEADER2, cylinder_x, cone_x, waist_drum_x, FOOTER)
 ```
 
-STM32 端在 `firmware/stm32f407/app/main.c` 的 `USART6` 接收处理函数中解析：
+主控在 `firmware/stm32f407/bsp/uart/bsp_uart.c` 的 `USART6_IRQHandler()` 解析 9 字节帧。`latest[RESCUE].value[0..2]` 对应 `cylinder`、`cone`、`waist drum`。
 
-- `Maixcam_data1`：圆柱 `cylinder`
-- `Maixcam_data2`：圆台 `cone`
-- `Maixcam_data3`：腰鼓 `waist drum`
+每帧每类选置信度最高的有效框。坐标按 1920 像素宽度换算，与实际显示屏宽度无关。未检测到的类别用 0 表示。画面没有任何目标时也会发送一帧全零坐标，主控可据此区分未检测和链路中断。
 
 ## 模型配置
 
@@ -65,13 +63,9 @@ STM32 端在 `firmware/stm32f407/app/main.c` 的 `USART6` 接收处理函数中�
 
 这里的“人质模型”是部署包目录名；当前 `deploy_config.json` 中的三个检测类别为上述三个目标类别。仓库保留了原始配置和模型文件，没有重新训练或修改模型。
 
-## 已完成的静态检查
+## 主机检查
 
-- `deploy_config.json` 可以解析；
-- 配置引用的 `.kmodel` 文件存在；
-- K230 Python 源码语法检查通过；
-- K230 串口帧格式与 STM32 `USART6` 解析代码静态对照一致；
-- 拷贝入仓库后的代码、配置和模型 SHA-256 与原始文件一致。
+[回归测试](../../../docs/BUILD.md)读取部署配置、检查模型路径，并用实际打包函数和 STM32 接收代码验证帧顺序、端序、空帧和多框筛选。部署脚本有更新，模型和配置沿用仓库原件。
 
 ## 尚未验证
 

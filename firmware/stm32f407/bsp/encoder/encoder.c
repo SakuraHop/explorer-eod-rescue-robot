@@ -1,7 +1,7 @@
 #include "encoder.h"
 
-float s_time=0;
-float Total_Distance_LU=0,Total_Distance_RU=0;
+volatile float odometry_dt=0;
+volatile float Total_Distance_LU=0,Total_Distance_RU=0;
 
 /***********************************************************
 左上编码器初始化
@@ -36,10 +36,13 @@ void encoder_TIM4_Init(void)
 	TIM_EncoderInterfaceConfig(TIM4, TIM_EncoderMode_TI12, TIM_ICPolarity_Rising, TIM_ICPolarity_Rising);
 	TIM_ICStructInit(&TIM_ICInitStructure);
 	TIM_ICInitStructure.TIM_ICFilter = 6;
+	TIM_ICInitStructure.TIM_Channel = TIM_Channel_1;
+	TIM_ICInit(TIM4, &TIM_ICInitStructure);
+	TIM_ICInitStructure.TIM_Channel = TIM_Channel_2;
 	TIM_ICInit(TIM4, &TIM_ICInitStructure);
   
 	TIM_ClearFlag(TIM4, TIM_FLAG_Update);
-	TIM_ITConfig(TIM4, TIM_IT_Update, ENABLE);
+	TIM_ITConfig(TIM4, TIM_IT_Update, DISABLE);
 	TIM_SetCounter(TIM4,0);
 	TIM_Cmd(TIM4, ENABLE);
 }
@@ -58,6 +61,7 @@ void encoder_TIM5_Init(void)
 	GPIO_PinAFConfig(GPIOA,GPIO_PinSource0,GPIO_AF_TIM5);
 	GPIO_PinAFConfig(GPIOA,GPIO_PinSource1,GPIO_AF_TIM5);
 	
+	GPIO_StructInit(&GPIO_InitStructure);
 	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_0 | GPIO_Pin_1;
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_100MHz;
 	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF;
@@ -75,10 +79,13 @@ void encoder_TIM5_Init(void)
 	TIM_EncoderInterfaceConfig(TIM5, TIM_EncoderMode_TI12, TIM_ICPolarity_Rising, TIM_ICPolarity_Rising);
 	TIM_ICStructInit(&TIM_ICInitStructure);
 	TIM_ICInitStructure.TIM_ICFilter = 6;
+	TIM_ICInitStructure.TIM_Channel = TIM_Channel_1;
+	TIM_ICInit(TIM5, &TIM_ICInitStructure);
+	TIM_ICInitStructure.TIM_Channel = TIM_Channel_2;
 	TIM_ICInit(TIM5, &TIM_ICInitStructure);
 
 	TIM_ClearFlag(TIM5, TIM_FLAG_Update);
-	TIM_ITConfig(TIM5, TIM_IT_Update, ENABLE);
+	TIM_ITConfig(TIM5, TIM_IT_Update, DISABLE);
 	TIM_SetCounter(TIM5,0);
 	TIM_Cmd(TIM5, ENABLE);
 }
@@ -87,15 +94,16 @@ void encoder_TIM5_Init(void)
 ***********************************************************/
 int Read_Speed(int TIMx)
 {
-	int value_1=0;
-	switch(TIMx)
-	{
-		case 4:value_1=(short)TIM_GetCounter(TIM4);TIM_SetCounter(TIM4,0);break;
-		case 5:value_1=(short)TIM_GetCounter(TIM5);TIM_SetCounter(TIM5,0);break;
-		
-		default:value_1=0;
-	}
-	return value_1;
+    /* Read the free-running counters. A read/reset pair loses intervening edges. */
+    static uint16_t previous[2];
+    uint16_t count, delta;
+    unsigned index;
+    if (TIMx != 4 && TIMx != 5) return 0;
+    index = (unsigned)(TIMx - 4);
+    count = (uint16_t)TIM_GetCounter(TIMx == 4 ? TIM4 : TIM5);
+    delta = (uint16_t)(count - previous[index]);
+    previous[index] = count;
+    return delta < 0x8000U ? (int)delta : (int)delta - 65536;
 }
 /***********************************************************
 编码定时器清除标志位
@@ -131,12 +139,12 @@ void Get_Velocity(int encoder_lu,int encoder_ru)
     // 计算电机转速（转/秒）
     float Rotation_Speed_LU = (encoder_lu * Control_Frequency) / (EncoderMultiples * Reduction_Ratio * Encoder_precision);
 	float Rotation_Speed_RU = (encoder_ru * Control_Frequency) / (EncoderMultiples * Reduction_Ratio * Encoder_precision);
-    // 计算轮子线速度（cm/s）
+    // 计算轮子线速度（mm/s）
     float Velocity_LU = Rotation_Speed_LU * PI * (Diameter_85);
 	float Velocity_RU = Rotation_Speed_RU * PI * (Diameter_85);
-    // 累计行驶距离（单位：cm）
-    Total_Distance_LU += -(Velocity_LU * s_time);
-	Total_Distance_RU += (-Velocity_RU * s_time);
+    // 累计行驶距离（单位：mm）
+    Total_Distance_LU += -(Velocity_LU * odometry_dt);
+	Total_Distance_RU += (-Velocity_RU * odometry_dt);
 }
 float Position_LU_KP=8,Position_LU_KI=0.01,Position_LU_KD=8; //PID系数
 float Position_RU_KP=8,Position_RU_KI=0.01,Position_RU_KD=8; //PID系数

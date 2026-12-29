@@ -19,6 +19,16 @@ blue_threshold  = (35, 70, -25, 0, -40, -20)
 # 模式：0=二维码模式，1=颜色检测模式
 mode = 0
 
+def task_packet(payload):
+    """Only the 27 competition codes may enter the fixed-size UART stream."""
+    if not isinstance(payload, str) or len(payload) != 3:
+        return None
+    for ch in payload:
+        if ch not in "123":
+            return None
+    return struct.pack("6B", HEADER1, HEADER2, int(payload[0]), int(payload[1]), int(payload[2]), FOOTER)
+
+
 # 摄像头初始化函数
 def init_sensor():
     sensor.reset()
@@ -40,23 +50,16 @@ while True:
     # --- 串口命令切换 ---
     if uart.any():
         cmd = uart.read(1)
-        if cmd and cmd[0] == 1:   # 接收到标志位1
-            mode = 1              # 切换到颜色检测模式
-            print("切换到颜色检测模式")
+        if cmd and cmd[0] in (0, 1):
+            mode = cmd[0]
 
     # --- 模式0：二维码识别 ---
     if mode == 0:
         for code in img.find_qrcodes():
-            payload_str = code.payload()   # e.g. "111"
-            print("QR Code Payload:", payload_str)
-
-            # 每个字符转成数字
-            payload_bytes = [int(ch) for ch in payload_str]
-
-            # 拼包
-            packet = bytearray([HEADER1, HEADER2] + payload_bytes + [FOOTER])
-            uart.write(packet)
-            print("Send:", [hex(b) for b in packet])
+            packet = task_packet(code.payload())
+            if packet is not None:
+                uart.write(packet)
+                break
 
     # --- 模式1：小球检测 ---
     elif mode == 1:
@@ -70,21 +73,18 @@ while True:
         if red_blobs:
             red_blob = max(red_blobs, key=lambda b: b.pixels())
             red_x, red_y = red_blob.cx(), red_blob.cy()
-            img.draw_cross(red_x, red_y, color=(255,0,0), size=8)
 
         # 绿色
         green_blobs = img.find_blobs([green_threshold], area_threshold=2000, pixels_threshold=2000)
         if green_blobs:
             green_blob = max(green_blobs, key=lambda b: b.pixels())
             green_x, green_y = green_blob.cx(), green_blob.cy()
-            img.draw_cross(green_x, green_y, color=(0,255,0), size=8)
 
         # 蓝色
         blue_blobs = img.find_blobs([blue_threshold], area_threshold=2000, pixels_threshold=2000)
         if blue_blobs:
             blue_blob = max(blue_blobs, key=lambda b: b.pixels())
             blue_x, blue_y = blue_blob.cx(), blue_blob.cy()
-            img.draw_cross(blue_x, blue_y, color=(0,0,255), size=8)
 
         # 打包数据
         packet = struct.pack(
@@ -96,4 +96,11 @@ while True:
             FOOTER
         )
         uart.write(packet)
-        print("Send:", [hex(b) for b in packet])
+
+        # Draw overlays only after all colour measurements.
+        if red_blobs:
+            img.draw_cross(red_x, red_y, color=(255,0,0), size=8)
+        if green_blobs:
+            img.draw_cross(green_x, green_y, color=(0,255,0), size=8)
+        if blue_blobs:
+            img.draw_cross(blue_x, blue_y, color=(0,0,255), size=8)

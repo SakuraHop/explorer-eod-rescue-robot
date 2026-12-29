@@ -1,29 +1,50 @@
-# 构建说明
+# 构建与联调
 
-## 工程信息
+## 1. 重建固件
 
-- MCU：`STM32F407VE`
-- IDE：Keil MDK 5
-- 工程文件：`firmware/stm32f407/project/MDK(V5)/Project.uvprojx`
-- 工程目标：`Project`
-- 输出目录：Keil 工程内的 `Objects/`
-- Listing 目录：Keil 工程内的 `Listings/`
+目标为 `STM32F407VE`，工程名为 `Project`。Windows 下已用 Keil MDK 5.43、Arm Compiler 5.06 update 6（build 750）和 `Keil.STM32F4xx_DFP` 1.0.8 完成全量编译和链接，结果为 0 个错误、0 个警告。工程文件保留了原来的 ARMCC 5.06 update 5 标识。请在 µVision 中确认当前目标可用的 Arm Compiler 5 版本。
 
-## 构建步骤
+在仓库根目录运行以下命令。第二种写法用于手动指定工具路径。
 
-1. 安装 Keil MDK 5 和与项目匹配的 STM32F4 Device Pack。
-2. 打开 `Project.uvprojx`。
-3. 检查工程中的头文件路径、源文件分组和芯片型号 `STM32F407VE`。
-4. 执行 `Rebuild`。
-5. 需要烧录时，根据实际调试器和开发板连接方式选择 Debug 工具，并确认生成的 `Project.hex`。
+```powershell
+python tools/build_keil.py
+python tools/build_keil.py --uv4 "C:\Keil_v5\UV4\UV4.exe"
+```
 
-## 本次整理的验证边界
+脚本优先使用 `PATH` 中的 `UV4.exe`，也会查找 `%LOCALAPPDATA%\Keil_v5\UV4`。为避开旧版 µVision 的路径兼容问题，请将 `TEMP` 设为可写的英文路径。脚本在临时目录中重建，成功后把 `Project.hex`、`Project.axf`、`Project.map` 和 `build.log` 复制到 `.audit/keil/`。失败时保留上一次成功的文件，请以本次命令退出状态为准。
 
-本次整理已检查：
+也可以在 µVision 打开 [Project.uvprojx](../firmware/stm32f407/project/MDK%28V5%29/Project.uvprojx)，选择 `Project` 并执行 **Rebuild**。直接构建的固件在工程内 `Objects/`，映射文件在 `Listings/`。
 
-- `Project.uvprojx` 可以解析；
-- 工程目标为 `STM32F407VE`；
-- 工程文件引用使用项目内相对路径；
-- Keil 用户状态文件和编译产物未提交。
+## 2. 运行主机回归测试
 
-本机整理环境未发现 `UV4.exe`，因此没有把“成功编译”写成已验证事实。拿到安装 Keil 的环境后，应执行一次 `Rebuild`，并记录芯片 Pack、编译器版本、warning/error 数量和生成物。
+安装 Python 3 和可生成本机程序的 GCC。Windows 下可用 MSYS2 UCRT64 的 `gcc.exe`，将其所在目录加入 `PATH`。在仓库根目录运行以下命令。
+
+```powershell
+python -B -m unittest discover -s tests -v
+```
+
+- 测试用实际 OpenMV 和 K230 脚本构帧，检查二维码与颜色模式切换、半帧重同步、小端序、无目标帧及坐标边界。
+- `tests/route.c` 使用生产代码和模拟寄存器，逐个执行 27 种任务码的 35 个阶段。用例还覆盖左右轮跨区间、编码器回绕、ADC 通道交替、状态复位、串口忙、丢帧与重新联机。
+- `tests/stubs` 只加入主机测试的头文件路径。测试按指定顺序注入角度、里程、图像坐标和定时器事件，不模拟车辆动力学、真实中断延迟或机械行程。
+
+## 3. 核对接口
+
+下表为工程中的 STM32 引脚定义，串口参数均为 `115200 8N1`。两端收发交叉连接并共地。
+
+| 外设 | STM32 接口 | 主控 TX / RX | 数据 |
+| --- | --- | --- | --- |
+| 前端 OpenMV | USART2 | PD5 / PD6 | 6 字节任务或三色 X |
+| 末端 OpenMV | USART1 | PB6 / PB7 | 9 字节三色 X/Y |
+| K230 | USART6 | PC6 / PC7 | 9 字节三路小端 16 位 X |
+| HWT101 | UART4 | PC10 / PC11 | 11 字节角度 `0x53` 与角速度 `0x52` |
+| 步进驱动器 | USART3 | PD8 / PD9 | 13 字节位置命令 |
+
+## 4. 上机检查
+
+1. 对照实物核对主控型号、供电、驱动方向和机械限位。固件上电初始化会向步进驱动器发送 90 脉冲命令，并执行 HWT101 归零与保存。先隔离执行器动力，检查串口和传感器。
+2. 确认 HWT101 同时连续发送角度、角速度。OLED 右上角的 `IM` 表示初始化发送失败或姿态反馈不可用，此时不能启动底盘任务。按键加减选择菜单 0 到 5，确认键在松开后生效。菜单 0 执行完整路线，1 测试扫码，2 测试越障。其余菜单会驱动机构或指示器，先核对现场条件。
+3. 菜单 0 同时启动首段直行和扫码，首个转向需要三位有效任务码。前两位分别指定球和标记的颜色，第三位指定救援形状。三个位置的合法值都是 1、2、3。
+4. TIM7、TIM6、TIM3 的配置周期均为 1 ms。TIM2 每 100 ms 计一次，达到当前阶段的 `interval_ticks` 后停表并将 `stage_tick` 加一。结束后清除运行标志，重新开始前应将车体和机构放回起始位置。
+5. 复核失联行为。偏航角或角速度超过 250 ms 没有更新，依赖的相机样本满 250 ms，或主循环满 500 ms 没有发布新指令时，底盘输出清零。恢复后需等主循环生成新指令。有效的全零目标帧表示仍在搜索，通信中断则会触发停车。这些阈值需根据真机帧率、供电和机械惯性复核。
+
+本次验证未烧录或运行实车。位置指令已发出不能证明步进电机已到位，现场仍需检查相机视场、阈值、串口时序、舵机行程、指示器和急停。

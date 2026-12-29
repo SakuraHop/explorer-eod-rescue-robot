@@ -43,22 +43,17 @@ while True:
     red_x = red_y = red_r = 0
     green_x = green_y = green_r = 0
     blue_x = blue_y = blue_r = 0
-    img.draw_rectangle(roi_x, roi_y, roi_w, roi_h, color=(255,0,0), thickness=1)
     # --- 红色 ---
     red_blobs = img.find_blobs([red_threshold], roi = roi, area_threshold=5000, pixels_threshold=5000)
     if red_blobs:
         red_blob = max(red_blobs, key=lambda b: b.pixels())
         red_x, red_y = red_blob.cx(), red_blob.cy()
-        img.draw_cross(red_x, red_y, color=(255,0,0), size=8)
-        print("[红色粗略] X=%d Y=%d" % (red_x, red_y))
 
     # --- 绿色 ---
     green_blobs = img.find_blobs([green_threshold], roi = roi, area_threshold=5000, pixels_threshold=5000)
     if green_blobs:
         green_blob = max(green_blobs, key=lambda b: b.pixels())
         green_x, green_y = green_blob.cx(), green_blob.cy()
-        img.draw_cross(green_x, green_y, color=(0,255,0), size=8)
-        print("[绿色粗略] X=%d Y=%d" % (green_x, green_y))
 
 
     # --- 蓝色 ---
@@ -66,8 +61,6 @@ while True:
     if blue_blobs:
         blue_blob = max(blue_blobs, key=lambda b: b.pixels())
         blue_x, blue_y = blue_blob.cx(), blue_blob.cy()
-        img.draw_cross(blue_x, blue_y, color=(0,0,255), size=8)
-        print("[蓝色粗略] X=%d Y=%d" % (blue_x, blue_y))
 
     # 打包数据（限制在 0~255）。
     # STM32 USART1 接收格式：
@@ -83,6 +76,14 @@ while True:
         max(0, min(blue_y, 255)),
         FOOTER
     )
-    print(packet)
 
     uart.write(packet)
+
+    # Draw overlays only after all colour measurements.
+    img.draw_rectangle(roi_x, roi_y, roi_w, roi_h, color=(255,0,0), thickness=1)
+    if red_blobs:
+        img.draw_cross(red_x, red_y, color=(255,0,0), size=8)
+    if green_blobs:
+        img.draw_cross(green_x, green_y, color=(0,255,0), size=8)
+    if blue_blobs:
+        img.draw_cross(blue_x, blue_y, color=(0,0,255), size=8)

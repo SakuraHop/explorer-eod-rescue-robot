@@ -1,14 +1,16 @@
-#ifndef	__HWT101_H__
-#define __HWT101_H__
+#ifndef ROBOT_HWT101_H
+#define ROBOT_HWT101_H
 
 #include "board.h"
-extern volatile float global_angle,global_omega;
-extern float Integral_bias1,Integral_bias2;
+#include <stdbool.h>
 
-uint8_t CalculateChecksum(uint8_t *data, uint16_t length, uint8_t type);
-void ParseAndPrintData(uint8_t *data, uint16_t length);
-int Angle_PID(float angle,float target);
-int Aspeed_PID(float gz,float target);
-void Uart4_SendArray(uint8_t *array, uint16_t length);
-void Uart4_SendByte(uint8_t Byte);
+#define HEADING_MAX_AGE_MS 250U
+extern volatile float global_angle, global_omega;
+bool heading_fresh(uint32_t now);
+void reset_heading_pid(void);
+int Angle_PID(float angle, float target);
+int Aspeed_PID(float gz, float target);
+bool Uart4_SendArray(const uint8_t *array, uint16_t length);
+bool Uart4_SendByte(uint8_t byte);
+
 #endif

@@ -1,5 +1,25 @@
 #include "laser.h"
 
+static volatile uint16_t remaining_ms;
+
+void laser_off(void)
+{
+    GPIO_SetBits(GPIOE, GPIO_Pin_0);
+    remaining_ms = 0;
+}
+
+void laser_pulse(void)
+{
+    remaining_ms = 800; // TIM2 nominal interval: 8 x 100 ms
+    GPIO_ResetBits(GPIOE, GPIO_Pin_0);
+}
+
+void laser_tick(void)
+{
+    if (remaining_ms && --remaining_ms == 0) laser_off();
+}
+
+
 /******************************************************************
 红激光初始化
 ******************************************************************/
@@ -15,6 +35,7 @@ void laser_Init()
 	GPIO_InitStructure.GPIO_Mode          = GPIO_Mode_OUT;
 	GPIO_InitStructure.GPIO_Speed         = GPIO_Speed_100MHz;
 	GPIO_InitStructure.GPIO_OType         = GPIO_OType_OD;
+	GPIO_SetBits(GPIOE, GPIO_Pin_0); // inactive before switching pin mode
 	GPIO_Init(GPIOE,&GPIO_InitStructure);
 	
 	GPIO_SetBits(GPIOE, GPIO_Pin_0);
@@ -40,12 +61,14 @@ void laser_servo_Init(u16 arr,u16 psc)
 	
 	GPIO_PinAFConfig(GPIOA,GPIO_PinSource6,GPIO_AF_TIM13); 
 	
+	TIM_TimeBaseStructInit(&TIM_TimeBaseStructure);
 	TIM_TimeBaseStructure.TIM_Period = arr;
 	TIM_TimeBaseStructure.TIM_Prescaler = psc;
 	TIM_TimeBaseStructure.TIM_ClockDivision = TIM_CKD_DIV1; 
 	TIM_TimeBaseStructure.TIM_CounterMode = TIM_CounterMode_Up; 
 	TIM_TimeBaseInit(TIM13, &TIM_TimeBaseStructure); 
 
+	TIM_OCStructInit(&TIM_OCInitStructure);
  	TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1; 
 	TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable; 
 	TIM_OCInitStructure.TIM_Pulse = 0; 
@@ -56,7 +79,6 @@ void laser_servo_Init(u16 arr,u16 psc)
 	
 	TIM_OC1PreloadConfig(TIM13, TIM_OCPreload_Enable);
 
-	TIM_CtrlPWMOutputs(TIM13,ENABLE);
 	
 	TIM_Cmd(TIM13, ENABLE);
 }
