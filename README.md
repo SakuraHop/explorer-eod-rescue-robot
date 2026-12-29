@@ -436,8 +436,15 @@ vision/k230/hostage-detection/工科赛人质完整代码.py
 
 ### 演示视频
 
-- 整机功能演示：[`media/demo.mp4`](media/demo.mp4)
-- 赛场完整实跑录像（2 分 31 秒）：[`media/competition-run.mp4`](media/competition-run.mp4)
+#### 1. 整机功能演示（1 分 05 秒）
+
+https://github.com/user-attachments/assets/d4bee6ef-0b9b-4688-b25f-041281fc7876
+
+#### 2. 赛场完整实跑录像（2 分 31 秒）
+
+https://github.com/user-attachments/assets/7941dfd3-66c9-404a-b63b-8233cb37e2e5
+
+> 如需下载原视频文件，见 [`media/demo.mp4`](media/demo.mp4) 与 [`media/competition-run.mp4`](media/competition-run.mp4)。
 
 ## 项目成果
 
